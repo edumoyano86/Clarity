@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
-import { CalendarIcon, Loader2 } from 'lucide-react';
+import { CalendarIcon, Loader2, Sparkles, Camera } from 'lucide-react';
 import { format } from 'date-fns';
 import { Calendar } from '../ui/calendar';
 import { cn } from '@/lib/utils';
@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Categoria, Transaction, Account } from '@/lib/definitions';
 import { useFirestore } from '@/firebase';
 import { collection, addDoc, doc, setDoc, runTransaction } from 'firebase/firestore';
+import { scanReceiptWithAI } from '@/ai/flows/receipt-scanner';
 
 const TransactionSchema = z.object({
   id: z.string().optional(),
@@ -43,12 +44,76 @@ export function TransactionForm({ categorias, accounts, userId, transaction, onF
     const { toast } = useToast();
     const firestore = useFirestore();
     const [isLoading, setIsLoading] = useState(false);
+    const [isScanning, setIsScanning] = useState(false);
+    const receiptInputRef = React.useRef<HTMLInputElement>(null);
     
-    const { register, handleSubmit, formState: { errors }, control, reset, watch } = useForm<FormValues>({
+    const { register, handleSubmit, formState: { errors }, control, reset, watch, setValue } = useForm<FormValues>({
         resolver: zodResolver(TransactionSchema),
     });
 
     const accountId = watch('accountId');
+
+    const handleReceiptFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+
+        setIsScanning(true);
+        try {
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const base64 = e.target?.result as string;
+                if (!base64) return;
+
+                try {
+                    const result = await scanReceiptWithAI({ imageBase64: base64 });
+
+                    if (result.amount > 0) {
+                        setValue('amount', result.amount);
+                    }
+                    if (result.merchantName) {
+                        const desc = result.summary ? `${result.merchantName} - ${result.summary}` : result.merchantName;
+                        setValue('description', desc);
+                    }
+                    if (result.date) {
+                        const parsedDate = new Date(result.date);
+                        if (!isNaN(parsedDate.getTime())) {
+                            setValue('date', parsedDate);
+                        }
+                    }
+
+                    // Attempt matching category
+                    if (result.suggestedCategory && categorias.length > 0) {
+                        const searchCat = result.suggestedCategory.toLowerCase();
+                        const matched = categorias.find(c => 
+                            c.name.toLowerCase().includes(searchCat) || searchCat.includes(c.name.toLowerCase())
+                        );
+                        if (matched) {
+                            setValue('categoryId', matched.id);
+                        }
+                    }
+
+                    toast({
+                        title: 'Ticket analizado con éxito',
+                        description: `Detectado: ${result.merchantName} · Monto: $${result.amount}`,
+                    });
+                } catch (err: any) {
+                    console.error('Error al procesar ticket con IA:', err);
+                    toast({
+                        title: 'Error al escanear',
+                        description: err?.message || 'No se pudieron extraer los datos del ticket. Intenta con una imagen más clara.',
+                        variant: 'destructive',
+                    });
+                } finally {
+                    setIsScanning(false);
+                }
+            };
+            reader.readAsDataURL(file);
+        } catch (e) {
+            setIsScanning(false);
+        } finally {
+            if (receiptInputRef.current) receiptInputRef.current.value = '';
+        }
+    };
     
     useEffect(() => {
         if (transaction) {
@@ -206,6 +271,46 @@ export function TransactionForm({ categorias, accounts, userId, transaction, onF
     return (
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-4">
             <input type="hidden" {...register('id')} />
+
+            {activeTab === 'gasto' && (
+                <div className="rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                        <Sparkles className="h-4 w-4 text-primary shrink-0" />
+                        <div>
+                            <p className="text-xs font-semibold">¿Tienes un ticket o comprobante?</p>
+                            <p className="text-[11px] text-muted-foreground">La IA completará monto, comercio y fecha automáticamente.</p>
+                        </div>
+                    </div>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isScanning}
+                        onClick={() => receiptInputRef.current?.click()}
+                        className="text-xs h-8 shrink-0 bg-background"
+                    >
+                        {isScanning ? (
+                            <>
+                                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                Leyendo...
+                            </>
+                        ) : (
+                            <>
+                                <Camera className="mr-1.5 h-3.5 w-3.5" />
+                                Escanear (IA)
+                            </>
+                        )}
+                    </Button>
+                    <input
+                        type="file"
+                        ref={receiptInputRef}
+                        onChange={handleReceiptFileChange}
+                        accept="image/*"
+                        className="hidden"
+                    />
+                </div>
+            )}
+
             <div>
                 <Label htmlFor="description">Descripción</Label>
                 <Input id="description" placeholder={activeTab === 'gasto' ? "Ej: Cena con amigos" : "Ej: Salario Mensual"} {...register('description')} />

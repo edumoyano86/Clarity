@@ -1,10 +1,13 @@
 
 
+export type CategoryClassification = 'necesidad' | 'deseo' | 'ahorro';
+
 export type Categoria = {
   id: string;
   name: string;
   icono: string; 
   budget?: number;
+  classification?: CategoryClassification;
 };
 
 export type BudgetAlertSummary = {
@@ -16,6 +19,16 @@ export type BudgetAlertSummary = {
   remaining: number;
 };
 
+export type WalletType = 'efectivo' | 'banco' | 'fintech' | 'cripto';
+
+export type WalletAccount = {
+  id: string;
+  name: string;
+  type: WalletType;
+  balance: number;
+  currency?: string;
+};
+
 export type Transaction = {
   id: string;
   type: 'ingreso' | 'gasto' | 'pago';
@@ -24,6 +37,7 @@ export type Transaction = {
   description: string;
   categoryId?: string; // Solo para gastos
   accountId?: string; // Para pagos, el ID de la cuenta que salda
+  walletId?: string; // Billetera o cuenta de origen/destino
 };
 
 export type Gasto = Transaction & { type: 'gasto' };
@@ -95,3 +109,92 @@ export type WishlistItem = {
   completedAt?: number | null;
   createdAt: number;
 };
+
+export type SavingsGoal = {
+  id: string;
+  title: string;
+  targetAmount: number;
+  currentAmount: number;
+  deadline?: string;
+  createdAt?: number;
+};
+
+// ==========================================
+// FASE 6: OPEN BANKING Y CONEXIONES EXTERNAS
+// ==========================================
+export type FinancialInstitutionType = 'bank' | 'wallet' | 'crypto';
+
+export type ConnectedInstitution = {
+  id: string;
+  name: string;
+  provider: 'mercadopago' | 'galicia' | 'santander' | 'brubank' | 'uala' | 'binance' | 'lemon';
+  type: FinancialInstitutionType;
+  accountMask: string;
+  status: 'connected' | 'syncing' | 'error' | 'disconnected';
+  lastSyncAt: number;
+  estimatedBalance: number;
+  currency: string;
+  syncedTransactionsCount: number;
+};
+
+// ==========================================
+// FASE 7: FINANZAS COMPARTIDAS (MODO HOGAR)
+// ==========================================
+export type SharedSpaceMember = {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: 'admin' | 'member';
+  avatarUrl?: string;
+};
+
+export type SharedSpace = {
+  id: string;
+  name: string;
+  inviteCode: string;
+  createdBy: string;
+  members: SharedSpaceMember[];
+  createdAt: number;
+};
+
+export type SharedExpense = {
+  id: string;
+  spaceId: string;
+  description: string;
+  totalAmount: number;
+  paidByUid: string;
+  paidByName: string;
+  splitType: 'equal' | 'custom';
+  splits: {
+    uid: string;
+    amount: number;
+    settled: boolean;
+  }[];
+  date: number;
+  categoryId?: string;
+};
+
+export type CrossBalance = {
+  fromUid: string;
+  fromName: string;
+  toUid: string;
+  toName: string;
+  amount: number;
+};
+
+// ==========================================
+// FASE 8: CENTRO PROACTIVO DE NOTIFICACIONES
+// ==========================================
+export type NotificationType = 'debt_due' | 'budget_warning' | 'recurring_charge' | 'bot_event';
+
+export type AppNotification = {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  date: number;
+  read: boolean;
+  actionUrl?: string;
+  priority?: 'high' | 'normal';
+};
+

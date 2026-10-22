@@ -8,6 +8,7 @@
 
 import { ai } from '@/ai/genkit';
 import { z } from 'zod';
+import { getCachedMarketHistory, setCachedMarketHistory } from '@/lib/market-cache';
 
 const StockHistoryInputSchema = z.object({
   symbol: z.string().describe('The stock ticker symbol (e.g., "AAPL").'),
@@ -21,7 +22,6 @@ const StockHistoryOutputSchema = z.object({
 });
 export type StockHistoryOutput = z.infer<typeof StockHistoryOutputSchema>;
 
-
 export async function getStockPriceHistory(input: StockHistoryInput): Promise<StockHistoryOutput> {
   return stockPriceHistoryFlow(input);
 }
@@ -33,6 +33,12 @@ const stockPriceHistoryFlow = ai.defineFlow(
     outputSchema: StockHistoryOutputSchema,
   },
   async (input) => {
+    const cacheKey = `stock_history:${input.symbol.toUpperCase()}:${Math.floor(input.from / 86400)}:${Math.floor(input.to / 86400)}`;
+    const cached = getCachedMarketHistory<StockHistoryOutput>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const apiKey = process.env.FINNHUB_API_KEY;
     if (!apiKey) {
       console.warn('La clave de API de Finnhub no está configurada. El historial de precios de acciones estará deshabilitado. Por favor, añade FINNHUB_API_KEY a tu archivo .env para habilitarla.');
@@ -52,7 +58,7 @@ const stockPriceHistoryFlow = ai.defineFlow(
       // The 's' status can be 'no_data', which is a valid response, not an error.
       if (data.s === 'no_data' || !data.t || data.t.length === 0) {
         console.warn(`Finnhub API returned no time data for ${input.symbol}. Status: ${data.s}`);
-        return { history: {} }; // Return empty history, not an error.
+        return { history: {} };
       }
 
       const history: Record<string, number> = {};
@@ -61,7 +67,9 @@ const stockPriceHistoryFlow = ai.defineFlow(
         const utcDateStr = date.toISOString().split('T')[0];
         history[utcDateStr] = data.c[i];
       }
-      return { history };
+      const result = { history };
+      setCachedMarketHistory(cacheKey, result);
+      return result;
 
     } catch (error) {
       console.error(`Error fetching stock history for ${input.symbol}:`, error);

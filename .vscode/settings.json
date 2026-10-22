@@ -1,0 +1,7 @@
+{
+  "terminal.integrated.defaultProfile.linux": "bash",
+  "terminal.integrated.env.linux": {
+    "PATH": "/home/edumoyano86/.nvm/versions/node/v20.20.2/bin:/home/edumoyano86/.local/bin:${env:PATH}"
+  }
+}
+

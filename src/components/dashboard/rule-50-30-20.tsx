@@ -122,7 +122,8 @@ export function Rule503020({
     const lifestyleItemsList: { name: string; amount: number }[] = [];
 
     expenseTransactions.forEach((t) => {
-      const catName = (t.categoryId && categoryMap.get(t.categoryId)) || '';
+      const catObj = t.categoryId ? categorias.find((c) => c.id === t.categoryId) : undefined;
+      const catName = catObj?.name || (t.categoryId && categoryMap.get(t.categoryId)) || '';
       const desc = t.description || '';
       const isWishlistPurchase = desc.toLowerCase().includes('compra cumplida');
 
@@ -130,6 +131,12 @@ export function Rule503020({
         wishlistExpensesAmount += t.amount;
         lifestyleExpensesAmount += t.amount;
         lifestyleItemsList.push({ name: desc, amount: t.amount });
+      } else if (catObj?.classification === 'necesidad') {
+        essentialExpensesAmount += t.amount;
+        essentialItemsList.push({ name: desc || catName, amount: t.amount });
+      } else if (catObj?.classification === 'deseo') {
+        lifestyleExpensesAmount += t.amount;
+        lifestyleItemsList.push({ name: desc || catName || 'Ocio / Consumo', amount: t.amount });
       } else if (isNecessityCategory(catName, desc)) {
         essentialExpensesAmount += t.amount;
         essentialItemsList.push({ name: desc || catName, amount: t.amount });

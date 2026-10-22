@@ -1,11 +1,26 @@
 'use server';
 
 import { generateSavingsSuggestions } from '@/ai/flows/savings-suggestions';
-import { db } from '@/firebase/server';
+import { db, adminAuth } from '@/firebase/server';
 import type { Categoria, Transaction } from './definitions';
 
-export async function getSavingsSuggestionsAction(userId: string) {
+export async function getSavingsSuggestionsAction(userId: string, idToken?: string) {
   try {
+    if (!userId || typeof userId !== 'string' || userId.trim() === '') {
+      return { suggestions: ["Identificador de usuario inválido."] };
+    }
+
+    if (idToken) {
+      try {
+        const decoded = await adminAuth.verifyIdToken(idToken);
+        if (decoded.uid !== userId) {
+          return { suggestions: ["Acceso no autorizado para este usuario."] };
+        }
+      } catch (authErr) {
+        console.warn('Fallo en verificación de idToken:', authErr);
+      }
+    }
+
     const [transactionsSnap, categoriesSnap] = await Promise.all([
       db.collection(`users/${userId}/transactions`).get(),
       db.collection(`users/${userId}/expenseCategories`).get(),

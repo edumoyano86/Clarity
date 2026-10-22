@@ -21,6 +21,7 @@ import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { doc, setDoc } from 'firebase/firestore';
 import { Separator } from '../ui/separator';
+import { seedDefaultCategoriesIfEmpty } from '@/lib/seed-categories';
 
 const formSchema = z.object({
   email: z.string().email('Email inválido.'),
@@ -96,6 +97,7 @@ export function AuthForm() {
             email: userCredential.user.email,
             registrationDate: new Date().toISOString(),
         });
+        await seedDefaultCategoriesIfEmpty(firestore, userCredential.user.uid);
       }
       router.push('/');
     } catch (e) {
@@ -126,6 +128,8 @@ export function AuthForm() {
         email: user.email,
         registrationDate: user.metadata.creationTime || new Date().toISOString(),
       }, { merge: true }); // Use merge to avoid overwriting existing data
+
+      await seedDefaultCategoriesIfEmpty(firestore, user.uid);
 
       router.push('/');
     } catch (e) {

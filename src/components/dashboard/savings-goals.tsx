@@ -6,17 +6,30 @@ import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Target, TrendingUp, PlusCircle, Trash2, Loader2 } from "lucide-react";
+import { Target, TrendingUp, PlusCircle, Trash2, Loader2, Check } from "lucide-react";
 import { useFirestore, useUser } from "@/firebase";
 import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { SavingsGoal } from "@/lib/definitions";
 
-export type SavingsGoal = {
-  id: string;
-  title: string;
-  targetAmount: number;
-  currentAmount: number;
-  deadline?: string;
-};
+export type { SavingsGoal };
 
 type SavingsGoalsProps = {
   goals?: SavingsGoal[];
@@ -37,6 +50,11 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
   const [targetAmount, setTargetAmount] = useState("");
   const [currentAmount, setCurrentAmount] = useState("");
   const [deadline, setDeadline] = useState("");
+
+  const [goalToEdit, setGoalToEdit] = useState<SavingsGoal | null>(null);
+  const [editCurrentAmount, setEditCurrentAmount] = useState("");
+  const [isUpdatingGoal, setIsUpdatingGoal] = useState(false);
+  const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!firestore || !user) return;
@@ -80,12 +98,30 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
     await deleteDoc(doc(firestore, "users", user.uid, "savingsGoals", id));
   };
 
-  const updateGoalProgress = async (goal: SavingsGoal) => {
+  const handleClearAll = async () => {
     if (!firestore || !user) return;
-    const nextValue = Number(prompt("Actualiza el monto ahorrado actual:", String(goal.currentAmount))) || goal.currentAmount;
-    await updateDoc(doc(firestore, "users", user.uid, "savingsGoals", goal.id), {
-      currentAmount: nextValue,
-    });
+    const promises = localGoals.map((g) => deleteDoc(doc(firestore, "users", user.uid, "savingsGoals", g.id)));
+    await Promise.all(promises);
+    setIsClearConfirmOpen(false);
+  };
+
+  const openUpdateDialog = (goal: SavingsGoal) => {
+    setGoalToEdit(goal);
+    setEditCurrentAmount(String(goal.currentAmount));
+  };
+
+  const saveUpdatedAmount = async () => {
+    if (!goalToEdit || !firestore || !user) return;
+    setIsUpdatingGoal(true);
+    try {
+      const parsedAmount = Math.max(0, Number(editCurrentAmount) || 0);
+      await updateDoc(doc(firestore, "users", user.uid, "savingsGoals", goalToEdit.id), {
+        currentAmount: parsedAmount,
+      });
+      setGoalToEdit(null);
+    } finally {
+      setIsUpdatingGoal(false);
+    }
   };
 
   return (
@@ -96,7 +132,12 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
             <Target className="h-4 w-4" />
             <CardTitle>Metas de ahorro</CardTitle>
           </div>
-          <Button variant="outline" size="sm" onClick={() => localGoals.forEach((goal) => removeGoal(goal.id))}>
+          <Button 
+            variant="outline" 
+            size="sm" 
+            disabled={localGoals.length === 0}
+            onClick={() => setIsClearConfirmOpen(true)}
+          >
             Limpiar
           </Button>
         </div>
@@ -147,7 +188,7 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
                     </p>
                   </div>
                   <div className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => updateGoalProgress(goal)}>
+                    <Button variant="outline" size="sm" onClick={() => openUpdateDialog(goal)}>
                       Actualizar
                     </Button>
                     <Button variant="ghost" size="icon" onClick={() => removeGoal(goal.id)}>
@@ -165,6 +206,59 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
           })
         )}
       </CardContent>
+
+      {/* Modal para actualizar monto ahorrado */}
+      <Dialog open={!!goalToEdit} onOpenChange={(open) => !open && setGoalToEdit(null)}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle>Actualizar Ahorro: {goalToEdit?.title}</DialogTitle>
+            <DialogDescription>
+              Meta total: {goalToEdit ? formatCurrency(goalToEdit.targetAmount) : ""}. Ingresa el nuevo monto acumulado.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="grid gap-2">
+              <Label htmlFor="current-amount-input">Monto Ahorrado Actual</Label>
+              <Input
+                id="current-amount-input"
+                type="number"
+                min="0"
+                value={editCurrentAmount}
+                onChange={(e) => setEditCurrentAmount(e.target.value)}
+                placeholder="Ej: 150000"
+                autoFocus
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setGoalToEdit(null)} disabled={isUpdatingGoal}>
+              Cancelar
+            </Button>
+            <Button onClick={saveUpdatedAmount} disabled={isUpdatingGoal}>
+              {isUpdatingGoal ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
+              Guardar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de confirmación para limpiar todas las metas */}
+      <AlertDialog open={isClearConfirmOpen} onOpenChange={setIsClearConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Eliminar todas las metas de ahorro?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Esta acción eliminará de forma permanente todas tus metas registradas ({localGoals.length}). Esta operación no se puede deshacer.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={handleClearAll} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+              Eliminar todas
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   );
 }

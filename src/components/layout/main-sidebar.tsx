@@ -21,6 +21,7 @@ import {
   Shapes,
   AreaChart,
   Sparkles,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "@/components/logo";
@@ -29,6 +30,7 @@ const menuItems = [
   { href: "/", label: "Resumen", icon: LayoutDashboard },
   { href: "/transacciones", label: "Transacciones", icon: ArrowRightLeft },
   { href: "/cuentas", label: "Cuentas", icon: Wallet },
+  { href: "/compartido", label: "Finanzas Compartidas", icon: Users },
   { href: "/deseos", label: "Deseos y Prioridades", icon: Sparkles },
   { href: "/categorias", label: "Categorías", icon: Shapes },
   { href: "/inversiones", label: "Inversiones", icon: AreaChart },
@@ -63,7 +65,14 @@ export function MainSidebar() {
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton icon={<Settings />} tooltip="Configuración">Configuración</SidebarMenuButton>
+            <SidebarMenuButton
+              icon={<Settings />}
+              tooltip="Configuración"
+              isActive={pathname === "/configuracion"}
+              asChild
+            >
+              <Link href="/configuracion">Configuración</Link>
+            </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton

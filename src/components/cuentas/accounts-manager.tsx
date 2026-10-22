@@ -39,6 +39,7 @@ import { deleteDoc, doc, runTransaction } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { Progress } from '../ui/progress';
 import { PaymentDialog } from './payment-dialog';
+import { DebtPayoffStrategy } from './debt-payoff-strategy';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 
@@ -313,6 +314,9 @@ export function AccountsManager({ accounts, transactions = [], userId }: Account
             </CardContent>
           </Card>
         </div>
+
+        {/* Debt Payoff Plan (Bola de nieve vs Avalancha) */}
+        <DebtPayoffStrategy accounts={accounts} onPayAccount={handleOpenPaymentDialog} />
 
         {/* Filter Selector & List Card */}
         <Card>
@@ -851,6 +855,7 @@ export function AccountsManager({ accounts, transactions = [], userId }: Account
       {/* Payment Dialog */}
       {accountToPay && (
         <PaymentDialog
+          key={accountToPay.id}
           isOpen={isPaymentDialogOpen}
           onOpenChange={setIsPaymentDialogOpen}
           account={accountToPay}

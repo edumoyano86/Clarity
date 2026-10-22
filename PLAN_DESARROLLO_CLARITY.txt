@@ -1,0 +1,278 @@
+================================================================================
+                    CLARITY - PLAN MAESTRO DE DESARROLLO Y ESCALAMIENTO
+================================================================================
+Fecha de Auditoría: 21 de Octubre de 2026
+Estado del Proyecto: Versión 2.0 funcional (Next.js 15.5 + React 19 + Firebase + Genkit)
+Objetivo: Transformar Clarity de un prototipo avanzado a una plataforma SaaS
+          financiera robusta, segura, escalable y con IA de última generación.
+================================================================================
+
+INSTRUCCIONES DE USO:
+Marca con una [X] las tareas que deseas ejecutar y con [-] las que deseas descartar.
+
+--------------------------------------------------------------------------------
+RESUMEN EJECUTIVO DEL DIAGNÓSTICO
+--------------------------------------------------------------------------------
+Clarity cuenta con una excelente base visual y conceptual (regla 50/30/20,
+inversiones mixtas cripto/acciones, gestión de deudas con abonos parciales y
+exportación a Excel limpia).
+
+Sin embargo, la auditoría técnica reveló 4 áreas críticas que frenan su escalado:
+1. Integridad y Seguridad: Eliminación de pagos que desincroniza el saldo de deudas,
+   y Server Actions que usan Firebase Admin sin validar la sesión del usuario.
+2. Rendimiento Crítico: Demoras de más de 70 segundos en Inversiones y Dashboard
+   debido a bucles con sleep de 6 segundos por activo para no saturar APIs externas.
+3. Funciones Incompletas: Transacciones recurrentes sin motor de ejecución, módulo
+   de importación que solo exporta, y botón de configuración sin página asociada.
+4. Ausencia de Caché y Offline: Falta de capa de almacenamiento en caché para
+   cotizaciones de mercado y falta de soporte PWA para registrar gastos sin conexión.
+
+================================================================================
+FASE 1: ESTABILIZACIÓN, SEGURIDAD E INTEGRIDAD DE DATOS (URGENCIA: ALTA)
+================================================================================
+Esta fase soluciona bugs que corrompen datos y cierra brechas de seguridad.
+
+[X] 1.1 Sincronización en Eliminación de Abonos/Pagos
+    - Problema actual: En `src/components/transacciones/transactions-manager.tsx`,
+      al eliminar una transacción de tipo "pago", solo se borra el documento de
+      la transacción. La deuda en `accounts` mantiene el `paidAmount` y `status`,
+      dejando saldos incoherentes.
+    - Solución: Replicar la transacción Firestore de reversión que ya existe en
+      `accounts-manager.tsx` (`handleRevertPayment`), deduciendo el pago del saldo
+      y recalculando el estado ('pendiente' o 'pagada') atómicamente.
+
+[X] 1.2 Blindaje de Seguridad en Server Actions (Firebase Admin)
+    - Problema actual: `getSavingsSuggestionsAction(userId)` en `src/lib/actions.ts`
+      y las funciones en `src/lib/firebase-actions.ts` reciben un `userId` plano
+      del cliente y ejecutan queries administrativas con privilegios totales sin
+      validar si el token del solicitante coincide con ese `userId`.
+    - Solución:
+      * Verificar token de sesión o cookie del usuario autenticado en el servidor.
+      * Eliminar el archivo huérfano `src/lib/firebase-actions.ts` (código muerto
+        no importado que expone operaciones administrativas).
+
+[X] 1.3 Corrección de Configuración de Producción (App Hosting y Node)
+    - En `apphosting.yaml`: Cambiar `run: npm run dev` por `run: npm run start`.
+    - En `apphosting.yaml`: Corregir `include` de `next.config.mjs` a `next.config.ts`.
+    - En `package.json`:
+      * Renombrar `"name": "nextn"` a `"name": "clarity-app"`.
+      * Agregar explícitamente `firebase-admin` a `dependencies`.
+    - Optimizar `public/logo.png` (actualmente pesa 1.05 MB) reduciéndolo a < 80 KB
+      en formato WebP o PNG optimizado para acelerar la carga inicial.
+
+[X] 1.4 Eliminación de `window.prompt` y Protección de Acciones Destructivas
+    - En `src/components/dashboard/savings-goals.tsx`:
+      * Reemplazar `window.prompt` para actualizar ahorros por un diálogo Modal con
+        validación numérica.
+      * El botón "Limpiar" actualmente borra todas las metas sin confirmación.
+        Agregar `AlertDialog` de confirmación preventiva.
+
+[X] 1.5 Persistencia Real de Imagen de Perfil (Avatar)
+    - En `src/components/layout/header-client.tsx`, la subida de avatar solo se
+      almacena en el estado local de React y se pierde al refrescar la página.
+    - Conectar la subida con Firebase Storage (`users/{userId}/avatar.jpg`) y
+      actualizar `updateProfile(auth.currentUser, { photoURL })`.
+
+================================================================================
+FASE 2: COMPLETITUD FUNCIONAL Y EXPERIENCIA DE USUARIO (UX/DX) (PRIORIDAD: MEDIA-ALTA)
+================================================================================
+Esta fase termina las funciones que hoy están a medias o diseñadas como cascarón.
+
+[X] 2.1 Motor Real para Transacciones Recurrentes
+    - Problema actual: La interfaz permite agregar items a `recurringTransactions`,
+      pero no existe ningún proceso que cree las transacciones reales en el flujo.
+    - Solución:
+      * Crear un servicio cliente/servidor que al abrir la app (o vía Cloud Function
+        programada) verifique `nextDate <= Date.now()`.
+      * Generar automáticamente la transacción en `transactions` y actualizar
+        la próxima fecha según la cadencia (semanal o mensual), notificando al usuario.
+
+[X] 2.2 Importador Real de Extractos Bancarios y Billeteras (CSV / Excel)
+    - Problema actual: `data-import-export.tsx` solo exporta.
+    - Solución:
+      * Implementar modal de importación con drag & drop de archivos CSV/Excel.
+      * Plantilla universal descargable para carga masiva.
+      * Pre-configuraciones para bancos y billeteras populares (Mercado Pago,
+        Galicia, Santander, BBVA, Brubank, Ualá).
+      * Vista previa de filas antes de confirmar la inserción masiva en Firestore.
+
+[X] 2.3 Página y Módulo de Configuración (`/configuracion`)
+    - Crear la ruta `src/app/(main)/configuracion/page.tsx` y enlazarla desde la
+      barra lateral y el menú de usuario.
+    - Opciones a incluir:
+      * Preferencias de moneda principal (ARS, USD, EUR, etc.).
+      * Cotización de referencia por defecto (Dólar Blue, MEP, Oficial, Cripto).
+      * Datos de perfil (nombre para mostrar, email).
+      * Exportación de backup completo de datos en JSON (Soberanía de datos).
+      * Zona de peligro: Reiniciar datos de prueba o eliminar cuenta.
+
+[X] 2.4 Clasificación Explícita de Categorías para la Regla 50/30/20
+    - Problema actual: `isNecessityCategory` evalúa cadenas de texto con palabras
+      clave fijas ("alquiler", "comida", etc.). Si el usuario usa otro término, falla.
+    - Solución:
+      * Agregar al tipo `Categoria` el campo `clasificacion: 'necesidad' | 'deseo' | 'ahorro'`.
+      * Permitir seleccionarlo al crear o editar la categoría (con sugerencia automática).
+      * La regla 50/30/20 pasará a ser 100% precisa y personalizada.
+
+[X] 2.5 Onboarding con Semillero de Categorías por Defecto (Seed Data)
+    - Al registrarse un nuevo usuario, crear automáticamente las 8 categorías básicas
+      con sus iconos correspondientes (Vivienda, Supermercado, Servicios, Transporte,
+      Salud, Ocio, Educación, Ahorro/Inversión).
+
+================================================================================
+FASE 3: ELEVACIÓN TECNOLÓGICA Y POTENCIACIÓN CON IA (INNOVACIÓN Y VALOR AGREGADO)
+================================================================================
+Diferenciadores clave para que Clarity compita con apps de nivel internacional.
+
+[X] 3.1 Copiloto Financiero Conversacional "Clarity AI" (Chat Asistente)
+    - Evolucionar las sugerencias estáticas a un widget de chat interactivo o panel flotante.
+    - Casos de uso potenciados por Genkit y Gemini 2.5:
+      * "¿Cuánto dinero gasté en salidas y delivery en los últimos dos meses?"
+      * "¿Puedo permitirme comprar el deseo 'PlayStation 5' según mi capacidad de ahorro?"
+      * "Analiza mis deudas y dime cuál me conviene pagar primero este mes."
+    - Implementar Tools para que el LLM consulte el saldo real, transacciones y presupuestos.
+
+[X] 3.2 Escaneo Inteligente de Tickets y Facturas con OCR Multimodal
+    - El usuario saca una foto o sube un PDF de una factura o ticket de compra.
+    - Gemini Multimodal procesa la imagen, extrae automáticamente el monto total,
+      comercio, fecha y sugiere la categoría correspondiente.
+    - Deja el formulario de transacción pre-rellenado para guardar con 1 clic.
+
+[X] 3.3 Módulo de Estrategia de Desendeudamiento (Bola de Nieve vs Avalancha)
+    - En `/cuentas`, incorporar una pestaña de "Plan de Liquidación":
+      * Método Bola de Nieve (pagar primero la deuda más chica para ganar victorias psicológicas).
+      * Método Avalancha (pagar primero la deuda con mayor tasa o urgencia para ahorrar dinero).
+    - Proyección temporal: "A este ritmo, quedarás libre de deudas en Octubre de 2027".
+
+[X] 3.4 Billeteras y Múltiples Cuentas de Origen
+    - Actualmente los pagos e ingresos no tienen entidad de "Billetera/Cuenta de Origen".
+    - Agregar entidad `Wallet` (Efectivo, Mercado Pago, Banco, Cripto).
+    - Permite saber exactamente cuánto dinero tienes en cada lugar y realizar
+      transferencias entre cuentas propias.
+
+================================================================================
+FASE 4: ESCALABILIDAD, RENDIMIENTO Y ARQUITECTURA (SOPORTE DE ALTA CARGA)
+================================================================================
+Preparación del sistema para soportar miles de transacciones y cientos de usuarios.
+
+[X] 4.1 Capa Centralizada de Cotizaciones de Mercado (Solución a esperas de 70s)
+    - Eliminar los `setTimeout(..., 6000)` del cliente.
+    - Diseñar una colección `marketPrices/{assetId}` en Firestore o memoria compartida
+      en Next.js con TTL de 5 a 15 minutos.
+    - Cuando un usuario consulta un activo (AAPL, BTC, SOL), se sirve desde la caché.
+      Si expiró, una única llamada actualiza el precio para toda la base de usuarios.
+    - Reducción del tiempo de carga de Inversiones de ~75 segundos a < 1.5 segundos.
+
+[X] 4.2 Optimización de Lecturas en Firestore (Paginación y Agregaciones)
+    - Problema actual: `DashboardPage` descarga todas las transacciones históricas
+      del usuario para calcular totales en el navegador.
+    - Solución:
+      * Implementar queries con rangos de fecha y paginación (`limit`, `startAfter`).
+      * Usar agregaciones nativas de Firestore (`count()`, `sum()`) o mantener un
+        documento de balance consolidado mensual (`users/{userId}/summaries/{yyyy-MM}`).
+
+[X] 4.3 PWA (Progressive Web App) y Persistencia Offline
+    - Añadir `manifest.webmanifest`, service worker e iconos para instalación móvil.
+    - Habilitar `enableIndexedDbPersistence` en Firebase Firestore para que el usuario
+      pueda abrir la app en la calle sin señal, registrar un gasto y que se sincronice
+      automáticamente al recuperar conexión.
+    - Adaptar navegación móvil con una barra inferior (Bottom Navigation Bar) para uso
+      con una sola mano en smartphones.
+
+[X] 4.4 Endurecimiento de Reglas de Seguridad de Firestore (Security Rules)
+    - Complementar las reglas actuales de ownership con validación de tipos y esquemas:
+      * Validar que `amount` sea numérico y mayor a 0.
+      * Validar que los campos requeridos existan en transacciones y cuentas.
+      * Evitar inyecciones de campos arbitrarios.
+
+================================================================================
+FASE 5: CALIDAD, TESTING Y CI/CD (ESTÁNDAR PROFESIONAL)
+================================================================================
+Garantizar que nuevos cambios no rompan funcionalidades existentes.
+
+[X] 5.1 Suite de Pruebas Unitarias e Integración (Vitest / Node Test Runner)
+    - Tests para cálculos financieros críticos:
+      * Balance líquido real y regla 50/30/20.
+      * Conversión de divisas (USD/ARS vía DolarApi / USDT).
+      * Recálculo de abonos de cuentas y reversiones.
+
+[X] 5.2 Pruebas de Cálculos y Formatos
+    - Verificación automática de parseo numérico, delimitadores de importación
+      y consistencia de estados.
+
+[X] 5.3 Pipeline de Integración Continua (GitHub Actions)
+    - Workflow que ejecute en cada commit/PR:
+      * `npm run lint`
+      * `npm run typecheck`
+      * `npm test`
+      * `npm run build`
+
+================================================================================
+FASE 6: OPEN BANKING Y CONEXIÓN AUTOMÁTICA (SINCRONIZACIÓN BANCARIA Y CRIPTO)
+================================================================================
+Automatización total para que el usuario no tenga que registrar gastos a mano.
+
+[X] 6.1 Hub de Conexiones Bancarias y Billeteras (Arquitectura Open Finance)
+    - Interfaz y servicio de sincronización para bancos y billeteras (Mercado Pago,
+      Galicia, Santander, Brubank, Ualá).
+    - Mapeo automático de movimientos, detección de duplicados por hash único
+      de transacción y sincronización periódica a un clic.
+
+[X] 6.2 Integración Read-Only con Exchanges Cripto
+    - Vinculación vía API Key de sólo lectura (Binance, Lemon) para sincronizar
+      balances de criptoactivos en tiempo real en la pestaña de Inversiones.
+
+================================================================================
+FASE 7: FINANZAS COMPARTIDAS Y MODO HOGAR / PAREJA (MULTI-TENANCY & SPLITWISE)
+================================================================================
+Gestión colaborativa del presupuesto familiar y división inteligente de gastos.
+
+[X] 7.1 Espacios Compartidos ("Hogar" / "Pareja")
+    - Creación y gestión de espacios compartidos mediante código de invitación.
+    - Switcher en el menú para alternar entre "Mis Finanzas Personales" y "Hogar".
+
+[X] 7.2 División Inteligente de Gastos y Balances Cruzados (Estilo Splitwise)
+    - Al crear un gasto, opción de marcar "Gasto Compartido" con división 50/50
+      o proporcional.
+    - Panel de liquidación y compensación de deudas ("Quién le debe a quién") con
+      registro atómico de saldo.
+
+================================================================================
+FASE 8: AGENTE AUTÓNOMO POR BOT Y CENTRO PROACTIVO DE NOTIFICACIONES
+================================================================================
+Llevar Clarity al canal directo del usuario con alertas inteligentes.
+
+[X] 8.1 Centro de Notificaciones Proactivas (In-App y Vencimientos)
+    - Campana de notificaciones interactiva en el Header con badge de alertas no leídas.
+    - Alertas automáticas de vencimiento inminente de cuentas (48-72h) y desvíos
+      del presupuesto 50/30/20.
+
+[X] 8.2 Webhook API para Bot Asistente (WhatsApp / Telegram)
+    - Endpoint `/api/bot/webhook` con autenticación segura por token secreto.
+    - Procesamiento de mensajes de texto en lenguaje natural con Gemini AI para
+      registrar gastos directamente ("Gasté $15.000 en el súper con Mercado Pago").
+
+================================================================================
+MATRIZ DE PRIORIZACIÓN SUGERIDA (QUICK WINS VS PROYECTOS MAYORES)
+================================================================================
+1. Quick Wins (Impacto alto, esfuerzo bajo - 1 a 2 días):
+   - Fase 1 completa (reversión de pagos, fix de apphosting, sanitización de server actions).
+   - Fase 2.4 (clasificación explícita de categorías 50/30/20) y 2.5 (seed de categorías).
+   - Quitar esperas de 6 segundos y cachear DolarApi / CoinGecko temporalmente.
+
+2. Medium Effort (Impacto alto, esfuerzo medio - 3 a 5 días):
+   - Fase 4.1 (Caché centralizada de cotizaciones).
+   - Fase 2.1 (Motor de recurrentes) y Fase 2.3 (Página de Configuración).
+   - Fase 4.3 (PWA Offline-first y Bottom Nav móvil).
+   - Fase 8.1 (Centro de Notificaciones en Header con alertas de vencimiento).
+
+3. Major Features (Diferenciadores de mercado - 1 a 2 semanas):
+   - Fase 3.1 (Copiloto Clarity AI conversacional con Tools).
+   - Fase 3.2 (OCR de tickets con Gemini Multimodal).
+   - Fase 2.2 (Importador de extractos de Mercado Pago / Bancos).
+   - Fase 6 (Hub de Sincronización Open Banking / Cripto).
+   - Fase 7 (Finanzas Compartidas y Modo Pareja con división de gastos).
+   - Fase 8.2 (Webhook para Bot de WhatsApp/Telegram con IA).
+================================================================================
+                              FIN DEL PLAN
+================================================================================

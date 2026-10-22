@@ -8,6 +8,7 @@
 
 import { ai } from '@/ai/genkit';
 import { z } from 'zod';
+import { getCachedMarketPrice, setCachedMarketPrice } from '@/lib/market-cache';
 
 const CryptoPricesInputSchema = z.object({
   ids: z.array(z.string()).describe('An array of CoinGecko coin IDs (e.g., ["bitcoin", "ethereum"]).'),
@@ -34,6 +35,12 @@ const cryptoPricesFlow = ai.defineFlow(
       return {};
     }
 
+    const cacheKey = `crypto_prices:${[...input.ids].sort().join(',')}`;
+    const cached = getCachedMarketPrice<PricesOutput>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const idsString = input.ids.join(',');
     const url = `https://api.coingecko.com/api/v3/simple/price?ids=${idsString}&vs_currencies=ars`;
 
@@ -52,6 +59,7 @@ const cryptoPricesFlow = ai.defineFlow(
           results[id] = { price: data[id].ars };
         }
       }
+      setCachedMarketPrice(cacheKey, results);
       return results;
 
     } catch (error) {

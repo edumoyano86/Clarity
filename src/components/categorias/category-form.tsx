@@ -21,6 +21,7 @@ const CategoriaSchema = z.object({
   name: z.string({ required_error: 'El nombre es requerido.'}).min(1, 'El nombre es requerido'),
   icono: z.string({ required_error: 'El icono es requerido.'}).min(1, 'El icono es requerido'),
   budget: z.coerce.number().min(0, 'El presupuesto debe ser un número positivo').optional().or(z.literal('')),
+  classification: z.enum(['necesidad', 'deseo', 'ahorro']).default('necesidad'),
 });
 
 type FormValues = z.infer<typeof CategoriaSchema>;
@@ -38,6 +39,7 @@ export function CategoryForm({ userId, category, onFormSuccess }: { userId: stri
             name: category?.name || '',
             icono: category?.icono || '',
             budget: category?.budget || '',
+            classification: category?.classification || 'necesidad',
         }
     });
 
@@ -47,6 +49,7 @@ export function CategoryForm({ userId, category, onFormSuccess }: { userId: stri
             name: category?.name || '',
             icono: category?.icono || '',
             budget: category?.budget || '',
+            classification: category?.classification || 'necesidad',
         });
     }, [category, reset]);
 
@@ -96,6 +99,41 @@ export function CategoryForm({ userId, category, onFormSuccess }: { userId: stri
                 <Label htmlFor="budget">Presupuesto (Opcional)</Label>
                 <Input id="budget" type="number" step="0.01" placeholder="Ej: 500" {...register('budget')} />
                  {errors.budget && <p className="text-sm text-destructive">{errors.budget.message}</p>}
+            </div>
+            <div>
+                <Label htmlFor="classification">Clasificación (Regla 50/30/20)</Label>
+                <Controller
+                    name="classification"
+                    control={control}
+                    render={({ field }) => (
+                        <Select onValueChange={field.onChange} value={field.value || 'necesidad'}>
+                            <SelectTrigger id="classification">
+                                <SelectValue placeholder="Selecciona una clasificación" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="necesidad">
+                                    <div className="flex flex-col text-left">
+                                        <span className="font-medium text-emerald-600">50% Necesidad Básica</span>
+                                        <span className="text-xs text-muted-foreground">Vivienda, súper, servicios, salud, transporte</span>
+                                    </div>
+                                </SelectItem>
+                                <SelectItem value="deseo">
+                                    <div className="flex flex-col text-left">
+                                        <span className="font-medium text-amber-600">30% Deseo / Personal</span>
+                                        <span className="text-xs text-muted-foreground">Ocio, salidas, suscripciones, gustos</span>
+                                    </div>
+                                </SelectItem>
+                                <SelectItem value="ahorro">
+                                    <div className="flex flex-col text-left">
+                                        <span className="font-medium text-blue-600">20% Ahorro e Inversión</span>
+                                        <span className="text-xs text-muted-foreground">Metas financieras, fondos de emergencia</span>
+                                    </div>
+                                </SelectItem>
+                            </SelectContent>
+                        </Select>
+                    )}
+                />
+                {errors.classification && <p className="text-sm text-destructive">{errors.classification.message}</p>}
             </div>
             <div>
                 <Label htmlFor="icono">Icono</Label>

@@ -6,17 +6,20 @@ import { getSavingsSuggestionsAction } from "@/lib/actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { useAuth } from "@/firebase";
 
 export function SavingsSuggestions({ userId }: { userId: string }) {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
+  const auth = useAuth();
 
   const handleGenerate = async () => {
     setIsLoading(true);
     setSuggestions([]);
     try {
-      const result = await getSavingsSuggestionsAction(userId);
+      const idToken = auth?.currentUser ? await auth.currentUser.getIdToken() : undefined;
+      const result = await getSavingsSuggestionsAction(userId, idToken);
       if (result.suggestions) {
         setSuggestions(result.suggestions);
       }

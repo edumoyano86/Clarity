@@ -6,6 +6,7 @@
 
 import { ai } from '@/ai/genkit';
 import { z } from 'zod';
+import { getCachedMarketPrice, setCachedMarketPrice } from '@/lib/market-cache';
 
 const StockPricesInputSchema = z.object({
   symbol: z.string().describe('A stock ticker symbol (e.g., "AAPL").'),
@@ -28,15 +29,21 @@ const stockPricesFlow = ai.defineFlow(
     outputSchema: PricesOutputSchema,
   },
   async (input) => {
+    const { symbol } = input;
+    if (!symbol) {
+        return {};
+    }
+
+    const cacheKey = `stock:${symbol.toUpperCase()}`;
+    const cached = getCachedMarketPrice<PricesOutput>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const apiKey = process.env.FINNHUB_API_KEY;
     if (!apiKey) {
       console.warn('La clave de API de Finnhub no está configurada. La obtención de precios de acciones estará deshabilitada. Por favor, añade FINNHUB_API_KEY a tu archivo .env para habilitarla.');
       return {};
-    }
-
-    const { symbol } = input;
-    if (!symbol) {
-        return {};
     }
 
     const url = `https://finnhub.io/api/v1/quote?symbol=${symbol}&token=${apiKey}`;
@@ -44,20 +51,20 @@ const stockPricesFlow = ai.defineFlow(
     try {
       const response = await fetch(url);
       if (!response.ok) {
-        // Throw an error to be handled by the client
         throw new Error(`Finnhub API request for ${symbol} failed with status ${response.status}`);
       }
       const data = await response.json();
       
       if (typeof data.c === 'number') {
-        return { [symbol]: { price: data.c } };
+        const result = { [symbol]: { price: data.c } };
+        setCachedMarketPrice(cacheKey, result);
+        return result;
       } else {
         console.warn(`No current price data for symbol: ${symbol}`, data);
         return {};
       }
     } catch (error) {
       console.error(`Error fetching price for ${symbol}:`, error);
-      // Re-throw to let client-side handle it.
       throw error;
     }
   }

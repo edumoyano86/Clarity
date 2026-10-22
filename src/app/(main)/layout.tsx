@@ -9,6 +9,8 @@ import {
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { AppointmentNotifier } from '@/components/layout/appointment-notifier';
+import { ClarityCopilot } from '@/components/ai/clarity-copilot';
+import { BottomNav } from '@/components/layout/bottom-nav';
 
 export default function MainLayout({
   children,
@@ -44,12 +46,14 @@ export default function MainLayout({
         </Sidebar>
         <div className="flex flex-col w-full">
             <Header />
-            <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-auto">
+            <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-20 md:pb-8 overflow-auto">
                 {children}
             </main>
         </div>
       </div>
       <AppointmentNotifier />
+      <ClarityCopilot />
+      <BottomNav />
     </SidebarProvider>
   );
 }

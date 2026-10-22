@@ -5,7 +5,14 @@ import { FirebaseClientProvider } from '@/firebase';
 
 export const metadata: Metadata = {
   title: 'Clarity - Tus Finanzas Claras',
-  description: 'Gestión de finanzas personales con claridad.',
+  description: 'Gestión de finanzas personales inteligente con regla 50/30/20, inversiones y deudas.',
+  manifest: '/manifest.webmanifest',
+  themeColor: '#2563eb',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'Clarity',
+  },
   verification: {
     google: 'google7913ccccade90084',
   },

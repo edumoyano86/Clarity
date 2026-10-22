@@ -119,7 +119,6 @@ export default function InversionesPage() {
                     } catch (e) {
                         console.warn(`Could not fetch current price for ${symbol}:`, e);
                     }
-                    await new Promise(resolve => setTimeout(resolve, 6000)); // Rate limit
                 }
                 
                 setCurrentPrices(fetchedPrices);
@@ -151,10 +150,9 @@ export default function InversionesPage() {
                         }
                         historyResults.push({ id: asset.id, data: history.history || {} });
                     } catch (e) {
-                        console.warn(`Could not fetch history for ${asset.id}:`, e)
+                        console.warn(`Could not fetch history for ${asset.id}:`, e);
                         historyResults.push({ id: asset.id, data: {} });
                     }
-                    await new Promise(resolve => setTimeout(resolve, 6000)); // Rate limit delay
                 }
 
                 const tempPriceHistory: PriceHistory = new Map();

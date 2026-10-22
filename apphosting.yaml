@@ -14,7 +14,7 @@ bundle:
   include:
     - /*
     - .next/
-    - next.config.mjs
+    - next.config.ts
     - package.json
     - public/
     - src/
@@ -39,7 +39,7 @@ frontend:
   #   - npm run dev
   #   - next start
   #   - gunicorn --workers=2 -b :$PORT main:app
-  run: npm run dev
+  run: npm run start
 
   # The resources required by the frontend.
   resources:

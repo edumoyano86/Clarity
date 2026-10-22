@@ -13,7 +13,7 @@ import { Button } from '../ui/button';
 import { Edit, Trash2 } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../ui/alert-dialog';
 import { useFirestore } from '@/firebase';
-import { deleteDoc, doc } from 'firebase/firestore';
+import { deleteDoc, doc, runTransaction } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { RecurringTransactions } from './recurring-transactions';
@@ -72,14 +72,33 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
     };
 
     const handleDelete = async () => {
-        if (!transactionToDelete) return;
-        // Deleting a payment transaction should probably revert the account status,
-        // but for simplicity, we'll just delete the record.
-        // A more robust solution would use a cloud function transaction.
+        if (!transactionToDelete || !firestore) return;
         try {
-            await deleteDoc(doc(firestore, 'users', userId, 'transactions', transactionToDelete.id));
-            toast({ title: 'Éxito', description: 'Transacción eliminada correctamente.' });
+            if (transactionToDelete.type === 'pago' && transactionToDelete.accountId) {
+                await runTransaction(firestore, async (transaction) => {
+                    const accountRef = doc(firestore, 'users', userId, 'accounts', transactionToDelete.accountId!);
+                    const paymentDocRef = doc(firestore, 'users', userId, 'transactions', transactionToDelete.id);
+
+                    const accDoc = await transaction.get(accountRef);
+                    if (accDoc.exists()) {
+                        const accData = accDoc.data() as Account;
+                        const newPaidAmount = Math.max(0, (accData.paidAmount || 0) - transactionToDelete.amount);
+                        const newStatus = newPaidAmount >= accData.amount ? 'pagada' : 'pendiente';
+
+                        transaction.update(accountRef, {
+                            paidAmount: newPaidAmount,
+                            status: newStatus,
+                        });
+                    }
+                    transaction.delete(paymentDocRef);
+                });
+                toast({ title: 'Abono revertido', description: 'Transacción de pago eliminada y saldo de deuda actualizado.' });
+            } else {
+                await deleteDoc(doc(firestore, 'users', userId, 'transactions', transactionToDelete.id));
+                toast({ title: 'Éxito', description: 'Transacción eliminada correctamente.' });
+            }
         } catch (error) {
+            console.error('Error al eliminar transacción:', error);
             toast({ title: 'Error', description: 'No se pudo eliminar la transacción.', variant: 'destructive' });
         } finally {
             handleCloseAlert();
@@ -151,8 +170,8 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
                         </CardContent>
                     </Card>
                     <div className="space-y-6 lg:sticky lg:top-6">
-                        <RecurringTransactions />
-                        <DataImportExport transactions={transactions} categorias={categorias} accounts={accounts} />
+                        <RecurringTransactions categorias={categorias} userId={userId} />
+                        <DataImportExport transactions={transactions} categorias={categorias} accounts={accounts} userId={userId} />
                     </div>
                 </div>
             </ManagerPage>

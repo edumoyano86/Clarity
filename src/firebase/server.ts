@@ -1,5 +1,6 @@
 import { initializeApp, getApps, getApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 import { credential } from 'firebase-admin';
 
 // IMPORTANT: Never share this file with the client.
@@ -18,5 +19,6 @@ if (!getApps().length) {
 }
 
 const db: Firestore = getFirestore(app);
+const adminAuth: Auth = getAuth(app);
 
-export { db };
+export { db, adminAuth };

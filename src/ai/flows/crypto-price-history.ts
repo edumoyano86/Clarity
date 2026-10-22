@@ -8,6 +8,7 @@
 
 import { ai } from '@/ai/genkit';
 import { z } from 'zod';
+import { getCachedMarketHistory, setCachedMarketHistory } from '@/lib/market-cache';
 
 const CryptoHistoryInputSchema = z.object({
   id: z.string().describe('The CoinGecko coin ID (e.g., "bitcoin").'),
@@ -32,17 +33,19 @@ const cryptoPriceHistoryFlow = ai.defineFlow(
     outputSchema: CryptoHistoryOutputSchema,
   },
   async (input) => {
-    // CoinGecko's free API is rate-limited, but should be fine for this server-side use.
-    // No API key needed for this public endpoint.
+    const cacheKey = `crypto_history:${input.id}:${Math.floor(input.from / 86400)}:${Math.floor(input.to / 86400)}`;
+    const cached = getCachedMarketHistory<CryptoHistoryOutput>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const url = `https://api.coingecko.com/api/v3/coins/${input.id}/market_chart/range?vs_currency=ars&from=${input.from}&to=${input.to}&precision=full`;
 
     try {
       const response = await fetch(url);
       if (!response.ok) {
         const errorBody = await response.text();
-        // Log the error for server-side debugging
         console.error(`CoinGecko API request failed for ${input.id} with status ${response.status}: ${errorBody}`);
-        // Throw an error to be handled by the client-side caller
         throw new Error(`CoinGecko API request failed for ${input.id} with status ${response.status}`);
       }
       const data = await response.json();
@@ -55,11 +58,12 @@ const cryptoPriceHistoryFlow = ai.defineFlow(
       const history: Record<string, number> = {};
       for (const [timestamp, price] of data.prices) {
         const date = new Date(timestamp);
-        // Using toISOString().split('T')[0] to get 'YYYY-MM-DD' in UTC
         const utcDateStr = date.toISOString().split('T')[0];
         history[utcDateStr] = price;
       }
-      return { history };
+      const result = { history };
+      setCachedMarketHistory(cacheKey, result);
+      return result;
 
     } catch (error) {
       console.error(`Error fetching crypto history for ${input.id}:`, error);

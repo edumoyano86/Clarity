@@ -20,6 +20,7 @@ import { DebtDueAlerts } from "@/components/dashboard/debt-due-alerts";
 import { Rule503020 } from "@/components/dashboard/rule-50-30-20";
 import { QuickStart } from "@/components/onboarding/quick-start";
 import { useDashboardPortfolio, type PortfolioPeriod } from "@/hooks/use-dashboard-portfolio";
+import { WalletsSummary } from "@/components/dashboard/wallets-summary";
 
 type Periodo = 'mes_actual' | 'mes_pasado' | 'ultimos_3_meses' | 'ano_actual';
 
@@ -329,6 +330,7 @@ export default function DashboardPage() {
 
           {/* Grid de Paneles y Widgets informativos organizados en columnas */}
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+            <WalletsSummary />
             <DebtDueAlerts accounts={accounts || []} isLoading={loadingAccounts} />
             <WishlistWidget items={wishlistItems || []} userId={user.uid} isLoading={loadingWishlist} />
             <RecentTransactions transactions={dashboardData.transaccionesRecientes} categorias={dashboardData.categorias || []} />

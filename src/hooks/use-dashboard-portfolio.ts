@@ -70,7 +70,6 @@ export function useDashboardPortfolio(
                     } catch (e) {
                          console.warn(`Dashboard: Could not fetch stock price for ${symbol}`, e);
                     }
-                    await new Promise(resolve => setTimeout(resolve, 6000)); // Rate limit
                 }
             } catch (e) {
                 console.error("Dashboard: Failed to fetch prices", e);
@@ -104,10 +103,9 @@ export function useDashboardPortfolio(
                     }
                      historyResults.push({ id: asset.id, data: history.history || {} });
                 } catch (e) {
-                    console.warn(`Dashboard: Could not fetch history for ${asset.id}:`, e)
+                    console.warn(`Dashboard: Could not fetch history for ${asset.id}:`, e);
                     historyResults.push({ id: asset.id, data: {} });
                 }
-                await new Promise(resolve => setTimeout(resolve, 6000));
             }
             
             const tempPriceHistory: PriceHistory = new Map();
