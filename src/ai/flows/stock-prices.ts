@@ -41,31 +41,40 @@ const stockPricesFlow = ai.defineFlow(
     }
 
     const apiKey = process.env.FINNHUB_API_KEY;
-    if (!apiKey) {
-      console.warn('La clave de API de Finnhub no está configurada. La obtención de precios de acciones estará deshabilitada. Por favor, añade FINNHUB_API_KEY a tu archivo .env para habilitarla.');
-      return {};
+    if (apiKey) {
+      const url = `https://finnhub.io/api/v1/quote?symbol=${symbol}&token=${apiKey}`;
+      try {
+        const response = await fetch(url);
+        if (response.ok) {
+          const data = await response.json();
+          if (typeof data.c === 'number' && data.c > 0) {
+            const result = { [symbol]: { price: data.c } };
+            setCachedMarketPrice(cacheKey, result);
+            return result;
+          }
+        }
+      } catch (e) {
+        console.warn(`Finnhub fetch failed for ${symbol}, trying Yahoo Finance fallback:`, e);
+      }
     }
 
-    const url = `https://finnhub.io/api/v1/quote?symbol=${symbol}&token=${apiKey}`;
-
+    // Fallback: Yahoo Finance v8 chart API (free, reliable, no API key needed)
     try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`Finnhub API request for ${symbol} failed with status ${response.status}`);
+      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}`;
+      const yahooRes = await fetch(yahooUrl);
+      if (yahooRes.ok) {
+        const yahooData = await yahooRes.json();
+        const price = yahooData?.chart?.result?.[0]?.meta?.regularMarketPrice;
+        if (typeof price === 'number' && price > 0) {
+          const result = { [symbol]: { price } };
+          setCachedMarketPrice(cacheKey, result);
+          return result;
+        }
       }
-      const data = await response.json();
-      
-      if (typeof data.c === 'number') {
-        const result = { [symbol]: { price: data.c } };
-        setCachedMarketPrice(cacheKey, result);
-        return result;
-      } else {
-        console.warn(`No current price data for symbol: ${symbol}`, data);
-        return {};
-      }
-    } catch (error) {
-      console.error(`Error fetching price for ${symbol}:`, error);
-      throw error;
+    } catch (yahooErr) {
+      console.warn(`Yahoo Finance fallback failed for ${symbol}:`, yahooErr);
     }
+
+    return {};
   }
 );

@@ -189,8 +189,11 @@ export function useDashboardPortfolio(
                 newTotalValue += inv.amount;
             } else {
                 const priceKey = inv.assetType === 'crypto' ? inv.coinGeckoId : inv.symbol;
-                if (priceKey && currentPrices[priceKey]) {
-                    newTotalValue += inv.amount * currentPrices[priceKey].price;
+                const ratio = inv.ratio || 1;
+                if (priceKey && currentPrices[priceKey] && typeof currentPrices[priceKey].price === 'number') {
+                    newTotalValue += (inv.amount * currentPrices[priceKey].price) / ratio;
+                } else if (inv.purchasePrice && inv.purchasePrice > 0) {
+                    newTotalValue += inv.amount * inv.purchasePrice;
                 }
             }
         });
@@ -222,11 +225,15 @@ export function useDashboardPortfolio(
                 const priceKey = inv.assetType === 'crypto' ? inv.coinGeckoId : inv.symbol;
                 if (!priceKey) return;
                 
+                const ratio = inv.ratio || 1;
                 const historyForAsset = priceHistory.get(priceKey);
                 const priceForDay = historyForAsset?.get(dateStr);
 
                 if (priceForDay !== undefined) {
-                    dailyTotal += inv.amount * priceForDay;
+                    dailyTotal += (inv.amount * priceForDay) / ratio;
+                    assetsWithValue++;
+                } else if (inv.purchasePrice && inv.purchasePrice > 0) {
+                    dailyTotal += inv.amount * inv.purchasePrice;
                     assetsWithValue++;
                 }
             });

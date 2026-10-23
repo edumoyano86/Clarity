@@ -259,9 +259,11 @@ export default function InversionesPage() {
                 newTotalValue += inv.amount;
             } else {
                 const priceKey = inv.assetType === 'crypto' ? inv.coinGeckoId : inv.symbol;
-                if (priceKey && currentPrices[priceKey]) {
-                    const ratio = inv.ratio || 1;
+                const ratio = inv.ratio || 1;
+                if (priceKey && currentPrices[priceKey] && typeof currentPrices[priceKey].price === 'number') {
                     newTotalValue += (inv.amount * currentPrices[priceKey].price) / ratio;
+                } else if (inv.purchasePrice && inv.purchasePrice > 0) {
+                    newTotalValue += inv.amount * inv.purchasePrice;
                 }
             }
         });
@@ -299,6 +301,9 @@ export default function InversionesPage() {
                 if (priceForDay !== undefined) {
                     const ratio = inv.ratio || 1;
                     dailyTotal += (inv.amount * priceForDay) / ratio;
+                    assetsWithValue++;
+                } else if (inv.purchasePrice && inv.purchasePrice > 0) {
+                    dailyTotal += inv.amount * inv.purchasePrice;
                     assetsWithValue++;
                 }
             });

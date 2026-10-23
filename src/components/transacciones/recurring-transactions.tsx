@@ -194,7 +194,7 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
               placeholder="Ej: Alquiler, Spotify, Sueldo mensual"
             />
           </div>
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2 grid-cols-2">
             <div>
               <Label>Monto</Label>
               <Input
@@ -216,28 +216,29 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
                 <option value="semanal">Semanal</option>
               </select>
             </div>
-            <div>
-              <Label>Tipo de Movimiento</Label>
-              <div className="flex gap-1 h-10 items-center">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={type === "gasto" ? "default" : "outline"}
-                  className="flex-1"
-                  onClick={() => setType("gasto")}
-                >
-                  Gasto
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={type === "ingreso" ? "default" : "outline"}
-                  className="flex-1"
-                  onClick={() => setType("ingreso")}
-                >
-                  Ingreso
-                </Button>
-              </div>
+          </div>
+
+          <div className="grid gap-1.5">
+            <Label>Tipo de Movimiento</Label>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={type === "gasto" ? "default" : "outline"}
+                className="w-full"
+                onClick={() => setType("gasto")}
+              >
+                Gasto
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={type === "ingreso" ? "default" : "outline"}
+                className="w-full"
+                onClick={() => setType("ingreso")}
+              >
+                Ingreso
+              </Button>
             </div>
           </div>
 

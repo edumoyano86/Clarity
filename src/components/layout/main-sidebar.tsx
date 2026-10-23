@@ -22,6 +22,7 @@ import {
   AreaChart,
   Sparkles,
   Users,
+  Flame,
 } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "@/components/logo";
@@ -34,6 +35,7 @@ const menuItems = [
   { href: "/deseos", label: "Deseos y Prioridades", icon: Sparkles },
   { href: "/categorias", label: "Categorías", icon: Shapes },
   { href: "/inversiones", label: "Inversiones", icon: AreaChart },
+  { href: "/simulador-fire", label: "Simulador F.I.R.E.", icon: Flame },
   { href: "/agenda", label: "Agenda", icon: Calendar },
   { href: "/notas", label: "Notas", icon: Notebook },
 ];

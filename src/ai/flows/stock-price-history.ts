@@ -40,40 +40,57 @@ const stockPriceHistoryFlow = ai.defineFlow(
     }
 
     const apiKey = process.env.FINNHUB_API_KEY;
-    if (!apiKey) {
-      console.warn('La clave de API de Finnhub no está configurada. El historial de precios de acciones estará deshabilitado. Por favor, añade FINNHUB_API_KEY a tu archivo .env para habilitarla.');
-      return { history: {} };
+    if (apiKey) {
+      const url = `https://finnhub.io/api/v1/stock/candle?symbol=${input.symbol}&resolution=D&from=${input.from}&to=${input.to}&token=${apiKey}`;
+      try {
+        const response = await fetch(url);
+        if (response.ok) {
+          const data = await response.json();
+          if (data.s !== 'no_data' && data.t && data.t.length > 0) {
+            const history: Record<string, number> = {};
+            for (let i = 0; i < data.t.length; i++) {
+              const date = new Date(data.t[i] * 1000);
+              const utcDateStr = date.toISOString().split('T')[0];
+              history[utcDateStr] = data.c[i];
+            }
+            const result = { history };
+            setCachedMarketHistory(cacheKey, result);
+            return result;
+          }
+        }
+      } catch (e) {
+        console.warn(`Finnhub history failed for ${input.symbol}, trying Yahoo Finance fallback:`, e);
+      }
     }
 
-    const url = `https://finnhub.io/api/v1/stock/candle?symbol=${input.symbol}&resolution=D&from=${input.from}&to=${input.to}&token=${apiKey}`;
-
+    // Fallback: Yahoo Finance historical chart API
     try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        console.error(`Finnhub API request failed for ${input.symbol} with status ${response.status}`);
-        throw new Error(`Finnhub API request failed for ${input.symbol} with status ${response.status}`);
-      }
-      const data = await response.json();
-      
-      // The 's' status can be 'no_data', which is a valid response, not an error.
-      if (data.s === 'no_data' || !data.t || data.t.length === 0) {
-        console.warn(`Finnhub API returned no time data for ${input.symbol}. Status: ${data.s}`);
-        return { history: {} };
-      }
+      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(input.symbol)}?period1=${input.from}&period2=${input.to}&interval=1d`;
+      const yahooRes = await fetch(yahooUrl);
+      if (yahooRes.ok) {
+        const yahooData = await yahooRes.json();
+        const chartResult = yahooData?.chart?.result?.[0];
+        const timestamps = chartResult?.timestamp;
+        const closes = chartResult?.indicators?.quote?.[0]?.close;
 
-      const history: Record<string, number> = {};
-      for (let i = 0; i < data.t.length; i++) {
-        const date = new Date(data.t[i] * 1000);
-        const utcDateStr = date.toISOString().split('T')[0];
-        history[utcDateStr] = data.c[i];
+        if (Array.isArray(timestamps) && Array.isArray(closes) && timestamps.length > 0) {
+          const history: Record<string, number> = {};
+          for (let i = 0; i < timestamps.length; i++) {
+            const val = closes[i];
+            if (typeof val === 'number') {
+              const dateStr = new Date(timestamps[i] * 1000).toISOString().split('T')[0];
+              history[dateStr] = val;
+            }
+          }
+          const result = { history };
+          setCachedMarketHistory(cacheKey, result);
+          return result;
+        }
       }
-      const result = { history };
-      setCachedMarketHistory(cacheKey, result);
-      return result;
-
-    } catch (error) {
-      console.error(`Error fetching stock history for ${input.symbol}:`, error);
-      throw error; // Re-throw the error for the client to handle.
+    } catch (yahooErr) {
+      console.warn(`Yahoo Finance history fallback failed for ${input.symbol}:`, yahooErr);
     }
+
+    return { history: {} };
   }
 );

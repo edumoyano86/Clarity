@@ -11,6 +11,7 @@ import { useEffect } from 'react';
 import { AppointmentNotifier } from '@/components/layout/appointment-notifier';
 import { ClarityCopilot } from '@/components/ai/clarity-copilot';
 import { BottomNav } from '@/components/layout/bottom-nav';
+import { PrivacyProvider } from '@/context/privacy-context';
 
 export default function MainLayout({
   children,
@@ -39,21 +40,23 @@ export default function MainLayout({
 
   // Render children only when loading is complete and user exists.
   return (
-    <SidebarProvider>
-      <div className="flex min-h-screen">
-        <Sidebar>
-          <MainSidebar />
-        </Sidebar>
-        <div className="flex flex-col w-full">
-            <Header />
-            <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-20 md:pb-8 overflow-auto">
-                {children}
-            </main>
+    <PrivacyProvider>
+      <SidebarProvider>
+        <div className="flex min-h-screen">
+          <Sidebar>
+            <MainSidebar />
+          </Sidebar>
+          <div className="flex flex-col w-full">
+              <Header />
+              <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-20 md:pb-8 overflow-auto">
+                  {children}
+              </main>
+          </div>
         </div>
-      </div>
-      <AppointmentNotifier />
-      <ClarityCopilot />
-      <BottomNav />
-    </SidebarProvider>
+        <AppointmentNotifier />
+        <ClarityCopilot />
+        <BottomNav />
+      </SidebarProvider>
+    </PrivacyProvider>
   );
 }

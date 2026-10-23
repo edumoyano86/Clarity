@@ -266,7 +266,9 @@ export function InvestmentsManager({
 
         const purchaseValue = purchasePrice !== undefined ? investment.amount * purchasePrice : null;
         const rawCurrentPrice = currentPrices[priceKey]?.price;
-        const currentPrice = rawCurrentPrice !== undefined ? rawCurrentPrice / ratio : undefined;
+        const currentPrice = rawCurrentPrice !== undefined 
+            ? rawCurrentPrice / ratio 
+            : (purchasePrice !== undefined ? purchasePrice : undefined);
         const currentValue = currentPrice !== undefined ? investment.amount * currentPrice : null;
         
         const pnl = (currentValue !== null && purchaseValue !== null) ? currentValue - purchaseValue : null;

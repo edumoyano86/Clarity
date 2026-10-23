@@ -36,11 +36,12 @@ interface TransactionFormProps {
     accounts: Account[];
     userId: string;
     transaction?: Transaction;
+    initialData?: Partial<FormValues>;
     onFormSuccess: () => void;
     activeTab: 'ingreso' | 'gasto';
 }
 
-export function TransactionForm({ categorias, accounts, userId, transaction, onFormSuccess, activeTab }: TransactionFormProps) {
+export function TransactionForm({ categorias, accounts, userId, transaction, initialData, onFormSuccess, activeTab }: TransactionFormProps) {
     const { toast } = useToast();
     const firestore = useFirestore();
     const [isLoading, setIsLoading] = useState(false);
@@ -125,6 +126,15 @@ export function TransactionForm({ categorias, accounts, userId, transaction, onF
                 date: new Date(transaction.date),
                 accountId: transaction.accountId || '',
             });
+        } else if (initialData) {
+            reset({
+                id: '',
+                description: initialData.description || '',
+                amount: initialData.amount,
+                categoryId: initialData.categoryId || '',
+                date: initialData.date ? new Date(initialData.date) : new Date(),
+                accountId: '',
+            });
         } else {
             reset({
                 id: '',
@@ -135,7 +145,7 @@ export function TransactionForm({ categorias, accounts, userId, transaction, onF
                 accountId: '',
             });
         }
-    }, [transaction, reset]);
+    }, [transaction, initialData, reset]);
 
     const onSubmit: SubmitHandler<FormValues> = async (data) => {
         setIsLoading(true);

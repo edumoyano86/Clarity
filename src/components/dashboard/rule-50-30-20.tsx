@@ -151,8 +151,12 @@ export function Rule503020({
     if (startDate && endDate) {
       investments.forEach((inv) => {
         if (inv.purchaseDate >= startDate.getTime() && inv.purchaseDate <= endDate.getTime()) {
-          const price = inv.purchasePrice || 0;
-          investmentsPurchasedAmount += price * inv.amount;
+          if (inv.assetType === 'fund') {
+            investmentsPurchasedAmount += inv.amount;
+          } else {
+            const price = inv.purchasePrice || 0;
+            investmentsPurchasedAmount += price * inv.amount;
+          }
         }
       });
     }

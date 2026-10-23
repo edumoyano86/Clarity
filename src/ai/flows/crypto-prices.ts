@@ -46,25 +46,70 @@ const cryptoPricesFlow = ai.defineFlow(
 
     try {
       const response = await fetch(url);
-      if (!response.ok) {
-        const errorBody = await response.text();
-        console.error(`CoinGecko simple price API request failed with status ${response.status}: ${errorBody}`);
-        throw new Error(`CoinGecko simple price API request failed with status ${response.status}`);
+      if (response.ok) {
+        const data = await response.json();
+        const results: PricesOutput = {};
+        for (const id in data) {
+          if (data[id] && typeof data[id].ars === 'number') {
+            results[id] = { price: data[id].ars };
+          }
+        }
+        if (Object.keys(results).length > 0) {
+          setCachedMarketPrice(cacheKey, results);
+          return results;
+        }
+      } else {
+        console.warn(`CoinGecko simple price status ${response.status}, attempting fallback.`);
       }
-      const data = await response.json();
+    } catch (error) {
+      console.warn(`Error fetching crypto prices from CoinGecko:`, error);
+    }
 
+    // Fallback: Yahoo Finance crypto tickers with approximate USDT rate
+    try {
+      const cryptoMap: Record<string, string> = {
+        bitcoin: 'BTC-USD',
+        ethereum: 'ETH-USD',
+        solana: 'SOL-USD',
+        tether: 'USDT-USD',
+        cardano: 'ADA-USD',
+        ripple: 'XRP-USD',
+        dogecoin: 'DOGE-USD',
+        polkadot: 'DOT-USD',
+      };
+
+      const fallbackRateARS = 1450; // Tasa USDT/ARS base
       const results: PricesOutput = {};
-      for (const id in data) {
-        if (data[id] && typeof data[id].ars === 'number') {
-          results[id] = { price: data[id].ars };
+
+      for (const id of input.ids) {
+        if (id === 'tether') {
+          results['tether'] = { price: fallbackRateARS };
+          continue;
+        }
+
+        const yahooTicker = cryptoMap[id.toLowerCase()];
+        if (yahooTicker) {
+          try {
+            const yRes = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${yahooTicker}`);
+            if (yRes.ok) {
+              const yData = await yRes.json();
+              const usdPrice = yData?.chart?.result?.[0]?.meta?.regularMarketPrice;
+              if (typeof usdPrice === 'number' && usdPrice > 0) {
+                results[id] = { price: usdPrice * fallbackRateARS };
+              }
+            }
+          } catch (_) {}
         }
       }
-      setCachedMarketPrice(cacheKey, results);
-      return results;
 
-    } catch (error) {
-      console.error(`Error fetching crypto prices:`, error);
-      throw error;
+      if (Object.keys(results).length > 0) {
+        setCachedMarketPrice(cacheKey, results);
+        return results;
+      }
+    } catch (fallbackErr) {
+      console.warn('Fallback crypto price fetch failed:', fallbackErr);
     }
+
+    return {};
   }
 );

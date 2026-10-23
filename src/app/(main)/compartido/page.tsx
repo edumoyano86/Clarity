@@ -25,7 +25,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
 import { useFirestore, useUser } from '@/firebase';
-import { collection, onSnapshot, doc, getDocs } from 'firebase/firestore';
+import { collection, onSnapshot, doc, getDocs, setDoc } from 'firebase/firestore';
 import { SharedSpace, SharedExpense, CrossBalance } from '@/lib/definitions';
 import {
   createSharedSpace,
@@ -34,6 +34,9 @@ import {
   calculateCrossBalances,
   settleCrossDebt,
 } from '@/lib/shared-spaces';
+import { calculateHouseholdBudgetSummary } from '@/lib/household-budget';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Progress } from '@/components/ui/progress';
 import {
   Users,
   Plus,
@@ -47,6 +50,16 @@ import {
   Loader2,
   Calendar,
   Sparkles,
+  Home,
+  ShoppingCart,
+  Zap,
+  GraduationCap,
+  HeartPulse,
+  Wrench,
+  PiggyBank,
+  DollarSign,
+  TrendingUp,
+  Edit3,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -72,6 +85,7 @@ export default function CompartidoPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isJoinOpen, setIsJoinOpen] = useState(false);
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
+  const [isContributionOpen, setIsContributionOpen] = useState(false);
 
   // Form states
   const [newSpaceName, setNewSpaceName] = useState('Hogar / Pareja');
@@ -79,7 +93,9 @@ export default function CompartidoPage() {
   const [expenseDesc, setExpenseDesc] = useState('');
   const [expenseAmount, setExpenseAmount] = useState('');
   const [paidByUid, setPaidByUid] = useState<string>('');
+  const [myContributionAmount, setMyContributionAmount] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [contributions, setContributions] = useState<Record<string, number>>({});
 
   // 1. Cargar el espacio compartido del usuario
   useEffect(() => {
@@ -129,15 +145,68 @@ export default function CompartidoPage() {
     return () => unsubExpenses();
   }, [firestore, activeSpace?.id]);
 
-  // 3. Cálculos de Balances Cruzados (Splitwise)
+  // 3. Cargar aportes mensuales de cada miembro al fondo del hogar
+  useEffect(() => {
+    if (!firestore || !activeSpace?.id) {
+      setContributions({});
+      return;
+    }
+
+    const contribCol = collection(firestore, 'sharedSpaces', activeSpace.id, 'contributions');
+    const unsubContrib = onSnapshot(contribCol, (snapshot) => {
+      const map: Record<string, number> = {};
+      snapshot.docs.forEach((d) => {
+        map[d.id] = Number(d.data().amount) || 0;
+      });
+      setContributions(map);
+    });
+
+    return () => unsubContrib();
+  }, [firestore, activeSpace?.id]);
+
+  // 4. Cálculos de Balances Cruzados (Splitwise) y Presupuesto del Hogar
   const crossBalances = useMemo(() => {
     if (!activeSpace) return [];
     return calculateCrossBalances(expenses, activeSpace.members);
   }, [expenses, activeSpace]);
 
+  const householdSummary = useMemo(() => {
+    if (!activeSpace) return null;
+    return calculateHouseholdBudgetSummary(activeSpace, expenses, contributions);
+  }, [activeSpace, expenses, contributions]);
+
   const totalSharedSpent = useMemo(() => {
     return expenses.reduce((sum, e) => sum + e.totalAmount, 0);
   }, [expenses]);
+
+  const handleSaveContribution = async () => {
+    if (!firestore || !activeSpace || !user) return;
+    const amountNum = parseFloat(myContributionAmount);
+    if (isNaN(amountNum) || amountNum < 0) return;
+
+    setIsSubmitting(true);
+    try {
+      await setDoc(
+        doc(firestore, 'sharedSpaces', activeSpace.id, 'contributions', user.uid),
+        { amount: amountNum, updatedAt: Date.now() },
+        { merge: true }
+      );
+      toast({
+        title: 'Aporte actualizado',
+        description: `Tu aporte mensual al fondo del hogar es de ${formatCurrency(amountNum)}.`,
+      });
+      setIsContributionOpen(false);
+      setMyContributionAmount('');
+    } catch (err: any) {
+      toast({
+        title: 'Error',
+        description: 'No se pudo guardar el aporte.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const handleCopyInviteCode = () => {
     if (!activeSpace) return;
@@ -460,151 +529,393 @@ export default function CompartidoPage() {
         </div>
       </div>
 
-      {/* Miembros del espacio */}
-      <div className="flex items-center gap-3 overflow-x-auto pb-1">
-        <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider shrink-0">
-          Miembros:
-        </span>
-        {activeSpace.members.map((m) => (
-          <div
-            key={m.uid}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full border bg-card text-xs shrink-0"
-          >
-            <Avatar className="h-5 w-5">
-              <AvatarImage src={m.avatarUrl} />
-              <AvatarFallback className="text-[10px]">
-                {m.displayName?.[0]?.toUpperCase() || 'U'}
-              </AvatarFallback>
-            </Avatar>
-            <span className="font-medium">{m.displayName || m.email}</span>
-            {m.uid === user?.uid && (
-              <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">
-                Tú
-              </Badge>
-            )}
-          </div>
-        ))}
+      {/* Miembros del espacio y Aporte al Fondo */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border bg-card">
+        <div className="flex items-center gap-3 overflow-x-auto pb-1">
+          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider shrink-0">
+            Miembros:
+          </span>
+          {activeSpace.members.map((m) => (
+            <div
+              key={m.uid}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full border bg-muted/30 text-xs shrink-0"
+            >
+              <Avatar className="h-5 w-5">
+                <AvatarImage src={m.avatarUrl} />
+                <AvatarFallback className="text-[10px]">
+                  {m.displayName?.[0]?.toUpperCase() || 'U'}
+                </AvatarFallback>
+              </Avatar>
+              <span className="font-medium">{m.displayName || m.email}</span>
+              {m.uid === user?.uid && (
+                <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">
+                  Tú
+                </Badge>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <Dialog open={isContributionOpen} onOpenChange={setIsContributionOpen}>
+          <DialogTrigger asChild>
+            <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5 shrink-0 bg-background">
+              <Edit3 className="h-3.5 w-3.5 text-primary" />
+              Editar Mi Aporte al Fondo
+            </Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Mi Aporte Mensual al Hogar</DialogTitle>
+              <DialogDescription>
+                Define cuánto dinero aportas cada mes al fondo común de la casa para cubrir los gastos compartidos.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 py-2">
+              <Label htmlFor="my-contrib">Monto Mensual ($ ARS)</Label>
+              <Input
+                id="my-contrib"
+                type="number"
+                min="0"
+                placeholder="Ej: 500000"
+                value={myContributionAmount}
+                onChange={(e) => setMyContributionAmount(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Actual: {formatCurrency(contributions[user?.uid || ''] || 0)}
+              </p>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setIsContributionOpen(false)}>
+                Cancelar
+              </Button>
+              <Button onClick={handleSaveContribution} disabled={isSubmitting}>
+                {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+                Guardar Aporte
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
 
-      {/* Tarjeta de Liquidación de Deudas Cruzadas (Splitwise Style) */}
-      <Card className="border-primary/20">
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <HandCoins className="h-5 w-5 text-primary" />
-              <CardTitle className="text-base">Balance de Compensación y Saldos Cruzados</CardTitle>
-            </div>
-            <Badge variant="outline" className="text-xs">
-              {crossBalances.length === 0 ? 'Al día (Sin deudas)' : `${crossBalances.length} pendientes`}
-            </Badge>
-          </div>
-          <CardDescription>
-            Algoritmo de liquidación simplificada: quién le debe a quién para quedar en cero.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {crossBalances.length === 0 ? (
-            <div className="flex items-center gap-3 p-4 rounded-lg border bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-900 dark:text-emerald-200 text-sm">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-              <div>
-                <p className="font-semibold">¡Están completamente al día!</p>
-                <p className="text-xs opacity-90">
-                  No hay deudas cruzadas pendientes en este momento.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {crossBalances.map((bal, idx) => {
-                const iOwe = bal.fromUid === user?.uid;
-                const theyOweMe = bal.toUid === user?.uid;
+      {/* Pestañas de Navegación del Hogar */}
+      <Tabs defaultValue="presupuesto" className="space-y-4">
+        <TabsList className="grid w-full grid-cols-2 max-w-md">
+          <TabsTrigger value="presupuesto" className="gap-1.5 text-xs sm:text-sm">
+            <Home className="h-4 w-4" />
+            Presupuesto del Hogar
+          </TabsTrigger>
+          <TabsTrigger value="splitwise" className="gap-1.5 text-xs sm:text-sm">
+            <HandCoins className="h-4 w-4" />
+            División de Gastos
+          </TabsTrigger>
+        </TabsList>
 
-                return (
-                  <div
-                    key={idx}
-                    className={`p-3.5 rounded-lg border flex items-center justify-between gap-3 ${
-                      iOwe
-                        ? 'border-destructive/30 bg-destructive/5'
-                        : theyOweMe
-                        ? 'border-emerald-500/30 bg-emerald-50/30 dark:bg-emerald-950/20'
-                        : 'bg-card'
-                    }`}
-                  >
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2 text-sm font-semibold">
-                        <span>{bal.fromName}</span>
-                        <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span>{bal.toName}</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {iOwe
-                          ? 'Debes transferir'
-                          : theyOweMe
-                          ? 'Te deben transferir'
-                          : 'Deuda entre miembros'}
-                        : <strong className="text-foreground">{formatCurrency(bal.amount)}</strong>
-                      </p>
-                    </div>
-
-                    <Button
-                      size="sm"
-                      variant={iOwe ? 'default' : 'outline'}
-                      className="h-8 text-xs shrink-0"
-                      onClick={() => handleSettle(bal)}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
-                      Saldar
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Historial de Gastos Compartidos */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between pb-3">
-          <div>
-            <CardTitle className="text-base">Historial de Gastos del Espacio</CardTitle>
-            <CardDescription>
-              Total compartido registrado: <strong>{formatCurrency(totalSharedSpent)}</strong>
-            </CardDescription>
-          </div>
-          <Receipt className="h-5 w-5 text-muted-foreground" />
-        </CardHeader>
-        <CardContent>
-          {expenses.length === 0 ? (
-            <div className="py-8 text-center text-muted-foreground text-xs">
-              Aún no hay gastos registrados en este espacio. Haz clic en "Gasto Compartido" para agregar el primero.
-            </div>
-          ) : (
-            <div className="divide-y text-sm">
-              {expenses.map((exp) => (
-                <div key={exp.id} className="py-3 flex items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <p className="font-medium text-foreground">{exp.description}</p>
-                    <p className="text-xs text-muted-foreground">
-                      Pagado por <strong>{exp.paidByName}</strong> ·{' '}
-                      {format(new Date(exp.date), "d 'de' MMMM, yyyy", { locale: es })}
+        {/* TAB 1: PRESUPUESTO FAMILIAR Y FONDO COMÚN */}
+        <TabsContent value="presupuesto" className="space-y-6">
+          {householdSummary && (
+            <>
+              {/* Tarjetas de Resumen de la Economía del Hogar */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <Card className="border-border/60 bg-gradient-to-br from-card to-primary/5">
+                  <CardHeader className="p-4 pb-2">
+                    <p className="text-xs text-muted-foreground font-medium flex items-center justify-between">
+                      <span>Fondo Total del Hogar</span>
+                      <PiggyBank className="h-4 w-4 text-primary" />
                     </p>
-                  </div>
-
-                  <div className="text-right">
-                    <span className="font-bold text-foreground">
-                      {formatCurrency(exp.totalAmount)}
-                    </span>
+                    <p className="text-2xl font-bold tracking-tight text-foreground mt-1">
+                      {formatCurrency(householdSummary.totalContributions)}
+                    </p>
+                  </CardHeader>
+                  <CardContent className="p-4 pt-0">
                     <p className="text-[11px] text-muted-foreground">
-                      ({formatCurrency(exp.splits[0]?.amount || 0)} c/u)
+                      Suma de aportes de todos los integrantes
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <Card className="border-border/60 bg-gradient-to-br from-card to-amber-500/5">
+                  <CardHeader className="p-4 pb-2">
+                    <p className="text-xs text-muted-foreground font-medium flex items-center justify-between">
+                      <span>Gastos de la Casa</span>
+                      <Receipt className="h-4 w-4 text-amber-500" />
+                    </p>
+                    <p className="text-2xl font-bold tracking-tight text-foreground mt-1">
+                      {formatCurrency(householdSummary.totalExpenses)}
+                    </p>
+                  </CardHeader>
+                  <CardContent className="p-4 pt-0">
+                    <p className="text-[11px] text-muted-foreground">
+                      {householdSummary.budgetExecutionPercent}% del fondo consumido
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <Card className={`border-border/60 bg-gradient-to-br ${
+                  householdSummary.remainingPool >= 0
+                    ? 'from-card to-emerald-500/5'
+                    : 'from-card to-red-500/5'
+                }`}>
+                  <CardHeader className="p-4 pb-2">
+                    <p className="text-xs text-muted-foreground font-medium flex items-center justify-between">
+                      <span>Saldo Restante en Fondo</span>
+                      <Wallet className="h-4 w-4 text-emerald-500" />
+                    </p>
+                    <p className={`text-2xl font-bold tracking-tight mt-1 ${
+                      householdSummary.remainingPool >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-red-600 dark:text-red-400'
+                    }`}>
+                      {formatCurrency(householdSummary.remainingPool)}
+                    </p>
+                  </CardHeader>
+                  <CardContent className="p-4 pt-0">
+                    <p className="text-[11px] text-muted-foreground">
+                      {householdSummary.remainingPool >= 0 ? 'Disponible para la casa' : 'Déficit en el fondo'}
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <Card className="border-border/60 bg-gradient-to-br from-card to-primary/5">
+                  <CardHeader className="p-4 pb-2">
+                    <p className="text-xs text-muted-foreground font-medium flex items-center justify-between">
+                      <span>Tasa de Ahorro Familiar</span>
+                      <TrendingUp className="h-4 w-4 text-primary" />
+                    </p>
+                    <p className="text-2xl font-bold tracking-tight text-primary mt-1">
+                      {householdSummary.savingsRatePercent}%
+                    </p>
+                  </CardHeader>
+                  <CardContent className="p-4 pt-0">
+                    <p className="text-[11px] text-muted-foreground">
+                      Ahorro conjunto alcanzado este mes
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* Grilla: Aportes por Integrante + Presupuesto por Categorías */}
+              <div className="grid gap-6 md:grid-cols-2">
+                {/* Aportes por Integrante */}
+                <Card>
+                  <CardHeader className="pb-3">
+                    <div className="flex items-center justify-between">
+                      <CardTitle className="text-base font-semibold flex items-center gap-2">
+                        <Users className="h-4 w-4 text-primary" />
+                        Aportes por Integrante
+                      </CardTitle>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs text-primary"
+                        onClick={() => setIsContributionOpen(true)}
+                      >
+                        Ajustar
+                      </Button>
+                    </div>
+                    <CardDescription>
+                      Participación de cada miembro en el fondo común familiar.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {householdSummary.memberContributions.map((member) => {
+                      const sharePercent = householdSummary.totalContributions > 0
+                        ? Math.round((member.amount / householdSummary.totalContributions) * 100)
+                        : 0;
+
+                      return (
+                        <div key={member.uid} className="space-y-1.5 p-3 rounded-lg border bg-muted/20">
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="font-semibold text-foreground flex items-center gap-1.5">
+                              {member.name}
+                              {member.uid === user?.uid && (
+                                <Badge variant="secondary" className="text-[9px] px-1 py-0 h-3.5">
+                                  Tú
+                                </Badge>
+                              )}
+                            </span>
+                            <span className="font-bold text-foreground">
+                              {formatCurrency(member.amount)}
+                              <span className="text-xs font-normal text-muted-foreground ml-1.5">
+                                ({sharePercent}%)
+                              </span>
+                            </span>
+                          </div>
+                          <Progress value={sharePercent} className="h-2 [&>div]:bg-primary" />
+                        </div>
+                      );
+                    })}
+                  </CardContent>
+                </Card>
+
+                {/* Categorías Principales del Hogar */}
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base font-semibold flex items-center gap-2">
+                      <Home className="h-4 w-4 text-primary" />
+                      Presupuesto de la Casa por Categoría
+                    </CardTitle>
+                    <CardDescription>
+                      Control de gastos esenciales del hogar (Alquiler, súper, servicios).
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-3.5">
+                    {householdSummary.categoryBreakdown.map((cat, idx) => {
+                      const execPercent = cat.allocated > 0
+                        ? Math.min(100, Math.round((cat.spent / cat.allocated) * 100))
+                        : (cat.spent > 0 ? 100 : 0);
+
+                      return (
+                        <div key={idx} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-foreground">{cat.category}</span>
+                            <span className="text-muted-foreground">
+                              <strong className="text-foreground">{formatCurrency(cat.spent)}</strong>
+                              {cat.allocated > 0 && ` / ${formatCurrency(cat.allocated)}`}
+                            </span>
+                          </div>
+                          <Progress
+                            value={execPercent}
+                            className={`h-2 ${
+                              execPercent > 90
+                                ? '[&>div]:bg-red-500'
+                                : execPercent > 70
+                                ? '[&>div]:bg-amber-500'
+                                : '[&>div]:bg-emerald-500'
+                            }`}
+                          />
+                        </div>
+                      );
+                    })}
+                  </CardContent>
+                </Card>
+              </div>
+            </>
+          )}
+        </TabsContent>
+
+        {/* TAB 2: DIVISIÓN DE GASTOS Y BALANCES CRUZADOS (SPLITWISE) */}
+        <TabsContent value="splitwise" className="space-y-6">
+          {/* Tarjeta de Liquidación de Deudas Cruzadas (Splitwise Style) */}
+          <Card className="border-primary/20">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <HandCoins className="h-5 w-5 text-primary" />
+                  <CardTitle className="text-base">Balance de Compensación y Saldos Cruzados</CardTitle>
+                </div>
+                <Badge variant="outline" className="text-xs">
+                  {crossBalances.length === 0 ? 'Al día (Sin deudas)' : `${crossBalances.length} pendientes`}
+                </Badge>
+              </div>
+              <CardDescription>
+                Algoritmo de liquidación simplificada: quién le debe a quién para quedar en cero.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {crossBalances.length === 0 ? (
+                <div className="flex items-center gap-3 p-4 rounded-lg border bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-900 dark:text-emerald-200 text-sm">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+                  <div>
+                    <p className="font-semibold">¡Están completamente al día!</p>
+                    <p className="text-xs opacity-90">
+                      No hay deudas cruzadas pendientes en este momento.
                     </p>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {crossBalances.map((bal, idx) => {
+                    const iOwe = bal.fromUid === user?.uid;
+                    const theyOweMe = bal.toUid === user?.uid;
+
+                    return (
+                      <div
+                        key={idx}
+                        className={`p-3.5 rounded-lg border flex items-center justify-between gap-3 ${
+                          iOwe
+                            ? 'border-destructive/30 bg-destructive/5'
+                            : theyOweMe
+                            ? 'border-emerald-500/30 bg-emerald-50/30 dark:bg-emerald-950/20'
+                            : 'bg-card'
+                        }`}
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 text-sm font-semibold">
+                            <span>{bal.fromName}</span>
+                            <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+                            <span>{bal.toName}</span>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {iOwe
+                              ? 'Debes transferir'
+                              : theyOweMe
+                              ? 'Te deben transferir'
+                              : 'Deuda entre miembros'}
+                            : <strong className="text-foreground">{formatCurrency(bal.amount)}</strong>
+                          </p>
+                        </div>
+
+                        <Button
+                          size="sm"
+                          variant={iOwe ? 'default' : 'outline'}
+                          className="h-8 text-xs shrink-0"
+                          onClick={() => handleSettle(bal)}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                          Saldar
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Historial de Gastos Compartidos */}
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <div>
+                <CardTitle className="text-base">Historial de Gastos del Espacio</CardTitle>
+                <CardDescription>
+                  Total compartido registrado: <strong>{formatCurrency(totalSharedSpent)}</strong>
+                </CardDescription>
+              </div>
+              <Receipt className="h-5 w-5 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              {expenses.length === 0 ? (
+                <div className="py-8 text-center text-muted-foreground text-xs">
+                  Aún no hay gastos registrados en este espacio. Haz clic en "Gasto Compartido" para agregar el primero.
+                </div>
+              ) : (
+                <div className="divide-y text-sm">
+                  {expenses.map((exp) => (
+                    <div key={exp.id} className="py-3 flex items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <p className="font-medium text-foreground">{exp.description}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Pagado por <strong>{exp.paidByName}</strong> ·{' '}
+                          {format(new Date(exp.date), "d 'de' MMMM, yyyy", { locale: es })}
+                        </p>
+                      </div>
+
+                      <div className="text-right">
+                        <span className="font-bold text-foreground">
+                          {formatCurrency(exp.totalAmount)}
+                        </span>
+                        <p className="text-[11px] text-muted-foreground">
+                          ({formatCurrency(exp.splits[0]?.amount || 0)} c/u)
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

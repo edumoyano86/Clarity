@@ -19,6 +19,7 @@ import { useFirestore, useUser, useCollection, useMemoFirebase } from '@/firebas
 import { collection, addDoc, deleteDoc, doc } from 'firebase/firestore';
 import { Wallet, Landmark, Smartphone, Bitcoin, Plus, Trash2, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { usePrivacy } from '@/context/privacy-context';
 
 const formatCurrency = (amount: number) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
@@ -28,6 +29,7 @@ export function WalletsSummary() {
   const { user } = useUser();
   const firestore = useFirestore();
   const { toast } = useToast();
+  const { mask } = usePrivacy();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [walletName, setWalletName] = useState('');
@@ -136,7 +138,7 @@ export function WalletsSummary() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-foreground">{formatCurrency(w.balance)}</span>
+                    <span className="font-bold text-foreground">{mask(formatCurrency(w.balance))}</span>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -150,7 +152,7 @@ export function WalletsSummary() {
               ))}
               <div className="flex justify-between items-center pt-2 border-t text-xs font-semibold">
                 <span className="text-muted-foreground">Total en Cuentas:</span>
-                <span className="text-primary">{formatCurrency(totalInWallets)}</span>
+                <span className="text-primary">{mask(formatCurrency(totalInWallets))}</span>
               </div>
             </div>
           )}

@@ -22,6 +22,7 @@ import {
   History,
   RotateCcw,
   Download,
+  Calendar,
 } from 'lucide-react';
 import { exportAccountsToCsv } from '@/lib/export-utils';
 import {
@@ -40,6 +41,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Progress } from '../ui/progress';
 import { PaymentDialog } from './payment-dialog';
 import { DebtPayoffStrategy } from './debt-payoff-strategy';
+import { BillsCalendarTimeline } from './bills-calendar-timeline';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 
@@ -62,6 +64,7 @@ export function AccountsManager({ accounts, transactions = [], userId }: Account
   const [accountToPay, setAccountToPay] = useState<Account | undefined>(undefined);
   const [accountToDelete, setAccountToDelete] = useState<Account | null>(null);
   const [filterView, setFilterView] = useState<FilterView>('todas');
+  const [activeViewMode, setActiveViewMode] = useState<'tabla' | 'calendario'>('tabla');
 
   // State for expanded rows in table (to view payments inline)
   const [expandedAccountIds, setExpandedAccountIds] = useState<Set<string>>(new Set());
@@ -318,8 +321,40 @@ export function AccountsManager({ accounts, transactions = [], userId }: Account
         {/* Debt Payoff Plan (Bola de nieve vs Avalancha) */}
         <DebtPayoffStrategy accounts={accounts} onPayAccount={handleOpenPaymentDialog} />
 
-        {/* Filter Selector & List Card */}
-        <Card>
+        {/* Selector de Modo de Vista: Tabla vs Calendario de Vencimientos */}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-2 rounded-xl border bg-muted/20">
+          <div className="flex items-center gap-2">
+            <Button
+              variant={activeViewMode === 'tabla' ? 'default' : 'ghost'}
+              size="sm"
+              onClick={() => setActiveViewMode('tabla')}
+              className="h-8 text-xs gap-1.5"
+            >
+              <Receipt className="h-3.5 w-3.5" />
+              Lista & Tabla de Cuentas
+            </Button>
+            <Button
+              variant={activeViewMode === 'calendario' ? 'default' : 'ghost'}
+              size="sm"
+              onClick={() => setActiveViewMode('calendario')}
+              className="h-8 text-xs gap-1.5"
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              Calendario de Vencimientos del Mes
+            </Button>
+          </div>
+          <span className="text-xs text-muted-foreground hidden sm:inline">
+            {activeViewMode === 'tabla' ? `${displayedAccounts.length} cuentas en vista` : 'Vista mensual de compromisos'}
+          </span>
+        </div>
+
+        {activeViewMode === 'calendario' ? (
+          <BillsCalendarTimeline
+            accounts={accounts}
+            onPayAccount={handleOpenPaymentDialog}
+          />
+        ) : (
+          <Card>
           <div className="p-4 border-b flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium text-muted-foreground">Filtrar:</span>
@@ -679,6 +714,7 @@ export function AccountsManager({ accounts, transactions = [], userId }: Account
             </Table>
           </CardContent>
         </Card>
+      )}
       </ManagerPage>
 
       {/* Modal Dialog: Full Dedicated Payment History View */}

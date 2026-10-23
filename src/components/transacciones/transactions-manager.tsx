@@ -18,6 +18,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { RecurringTransactions } from './recurring-transactions';
 import { DataImportExport } from './data-import-export';
+import { ReceiptScannerDialog } from './receipt-scanner-dialog';
 
 const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
@@ -36,6 +37,12 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
     const [selectedTransaction, setSelectedTransaction] = useState<Transaction | undefined>(undefined);
     const [transactionToDelete, setTransactionToDelete] = useState<Transaction | null>(null);
     const [activeTab, setActiveTab] = useState<'ingreso' | 'gasto'>('ingreso');
+    const [prefilledScanData, setPrefilledScanData] = useState<{
+        description?: string;
+        amount?: number;
+        date?: Date;
+        categoryId?: string;
+    } | undefined>(undefined);
 
     const firestore = useFirestore();
     const { toast } = useToast();
@@ -52,13 +59,22 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
             // Reset to default tab when adding a new transaction
             setActiveTab('ingreso');
         }
+        setPrefilledScanData(undefined);
         setSelectedTransaction(transaction);
+        setIsDialogOpen(true);
+    };
+
+    const handleApplyExtractedScan = (data: { description: string; amount: number; date: Date; categoryId?: string }) => {
+        setPrefilledScanData(data);
+        setSelectedTransaction(undefined);
+        setActiveTab('gasto');
         setIsDialogOpen(true);
     };
 
     const handleCloseDialog = () => {
         setIsDialogOpen(false);
         setSelectedTransaction(undefined);
+        setPrefilledScanData(undefined);
     };
 
     const handleOpenAlert = (transaction: Transaction) => {
@@ -150,8 +166,14 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
                 description="Registra y gestiona todos tus movimientos."
                 buttonLabel="Añadir Transacción"
                 onButtonClick={() => handleOpenDialog()}
+                secondaryAction={
+                    <ReceiptScannerDialog
+                        categorias={categorias}
+                        onApplyExtractedData={handleApplyExtractedScan}
+                    />
+                }
             >
-                <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_360px] items-start">
+                <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1.4fr)_400px] items-start">
                     <Card>
                         <CardContent className='pt-6'>
                             <Table>
@@ -194,6 +216,7 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
                                 accounts={accounts}
                                 userId={userId}
                                 transaction={selectedTransaction}
+                                initialData={prefilledScanData}
                                 onFormSuccess={handleCloseDialog}
                                 activeTab={activeTab}
                             />
@@ -204,6 +227,7 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
                                 accounts={accounts}
                                 userId={userId}
                                 transaction={selectedTransaction}
+                                initialData={prefilledScanData}
                                 onFormSuccess={handleCloseDialog}
                                 activeTab={activeTab}
                             />

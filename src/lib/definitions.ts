@@ -119,6 +119,60 @@ export type SavingsGoal = {
   createdAt?: number;
 };
 
+export type RecurringTransaction = {
+  id: string;
+  description: string;
+  amount: number;
+  type: 'ingreso' | 'gasto';
+  cadence: 'mensual' | 'semanal';
+  nextDate: number;
+  categoryId?: string;
+};
+
+// ==========================================
+// CONTROL FINANCIERO Y FLUJO DE CAJA (ETAPA 1)
+// ==========================================
+export type CashFlowStatus = 'surplus' | 'tight' | 'danger';
+
+export type CashFlowForecast = {
+  currentLiquidBalance: number;
+  expectedRemainingIncomes: number;
+  remainingCommittedBills: number;
+  remainingRecurringExpenses: number;
+  totalCommittedObligations: number;
+  projectedMonthEndBalance: number;
+  daysRemainingInMonth: number;
+  safeDailySpend: number;
+  status: CashFlowStatus;
+  statusMessage: string;
+  targetSavings: number;
+  isProjectedDeficit: boolean;
+};
+
+// ==========================================
+// AUDITOR DE GASTOS HORMIGA Y FUGAS (ETAPA 5)
+// ==========================================
+export type MoneyLeakCategory = 'kiosco_snacks' | 'delivery_fastfood' | 'coffee_cafeteria' | 'rides_uber' | 'subscriptions' | 'micro_purchases';
+
+export type MoneyLeakItem = {
+  id: string;
+  title: string;
+  category: MoneyLeakCategory;
+  categoryLabel: string;
+  icon: string;
+  count30d: number;
+  monthlyTotal: number;
+  annualProjected: number;
+  isSubscription: boolean;
+  frequencyDescription: string;
+  savingsSuggestion: string;
+  detectedTransactions: {
+    description: string;
+    amount: number;
+    date: number;
+  }[];
+};
+
 // ==========================================
 // FASE 6: OPEN BANKING Y CONEXIONES EXTERNAS
 // ==========================================

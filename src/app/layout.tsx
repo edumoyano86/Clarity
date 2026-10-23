@@ -1,13 +1,16 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Toaster } from '@/components/ui/toaster';
 import { FirebaseClientProvider } from '@/firebase';
+
+export const viewport: Viewport = {
+  themeColor: '#2563eb',
+};
 
 export const metadata: Metadata = {
   title: 'Clarity - Tus Finanzas Claras',
   description: 'Gestión de finanzas personales inteligente con regla 50/30/20, inversiones y deudas.',
   manifest: '/manifest.webmanifest',
-  themeColor: '#2563eb',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',

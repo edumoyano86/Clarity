@@ -25,6 +25,50 @@ const StockSearchOutputSchema = z.object({
 export type StockSearchOutput = z.infer<typeof StockSearchOutputSchema>;
 
 
+const POPULAR_STOCKS: { symbol: string; name: string }[] = [
+  { symbol: 'AAPL', name: 'Apple Inc. (CEDEAR)' },
+  { symbol: 'MSFT', name: 'Microsoft Corporation (CEDEAR)' },
+  { symbol: 'GOOGL', name: 'Alphabet Inc. - Google (CEDEAR)' },
+  { symbol: 'AMZN', name: 'Amazon.com Inc. (CEDEAR)' },
+  { symbol: 'NVDA', name: 'NVIDIA Corporation (CEDEAR)' },
+  { symbol: 'META', name: 'Meta Platforms - Facebook (CEDEAR)' },
+  { symbol: 'TSLA', name: 'Tesla Inc. (CEDEAR)' },
+  { symbol: 'MELI', name: 'MercadoLibre Inc. (CEDEAR)' },
+  { symbol: 'KO', name: 'The Coca-Cola Company (CEDEAR)' },
+  { symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust (CEDEAR)' },
+  { symbol: 'QQQ', name: 'Invesco QQQ Trust - Nasdaq 100 (CEDEAR)' },
+  { symbol: 'DIA', name: 'SPDR Dow Jones Industrial Average (CEDEAR)' },
+  { symbol: 'V', name: 'Visa Inc. (CEDEAR)' },
+  { symbol: 'WMT', name: 'Walmart Inc. (CEDEAR)' },
+  { symbol: 'DIS', name: 'The Walt Disney Company (CEDEAR)' },
+  { symbol: 'NFLX', name: 'Netflix Inc. (CEDEAR)' },
+  { symbol: 'BBD', name: 'Banco Bradesco S.A. (CEDEAR)' },
+  { symbol: 'PBR', name: 'Petróleo Brasileiro S.A. - Petrobras (CEDEAR)' },
+  { symbol: 'VALE', name: 'Vale S.A. (CEDEAR)' },
+  { symbol: 'BMA', name: 'Banco Macro S.A. (Acción / ADR)' },
+  { symbol: 'GGAL', name: 'Grupo Financiero Galicia S.A. (Acción / ADR)' },
+  { symbol: 'YPF', name: 'YPF Sociedad Anónima (Acción / ADR)' },
+  { symbol: 'VIST', name: 'Vista Energy S.A.B. (CEDEAR / ADR)' },
+  { symbol: 'PAM', name: 'Pampa Energía S.A. (Acción / ADR)' },
+  { symbol: 'TGS', name: 'Transportadora de Gas del Sur (ADR)' },
+  { symbol: 'CRESY', name: 'Cresud S.A.C.I.F. y A. (ADR)' },
+  { symbol: 'DESP', name: 'Despegar.com Corp. (CEDEAR / ADR)' },
+  { symbol: 'GLOB', name: 'Globant S.A. (CEDEAR / ADR)' },
+  { symbol: 'INTC', name: 'Intel Corporation (CEDEAR)' },
+  { symbol: 'AMD', name: 'Advanced Micro Devices (CEDEAR)' },
+  { symbol: 'BABA', name: 'Alibaba Group Holding (CEDEAR)' },
+  { symbol: 'JNJ', name: 'Johnson & Johnson (CEDEAR)' },
+  { symbol: 'PG', name: 'Procter & Gamble (CEDEAR)' },
+  { symbol: 'MCD', name: 'McDonald\'s Corporation (CEDEAR)' },
+  { symbol: 'PEP', name: 'PepsiCo Inc. (CEDEAR)' },
+  { symbol: 'NKE', name: 'NIKE Inc. (CEDEAR)' },
+  { symbol: 'XOM', name: 'Exxon Mobil Corporation (CEDEAR)' },
+  { symbol: 'CVX', name: 'Chevron Corporation (CEDEAR)' },
+  { symbol: 'JPM', name: 'JPMorgan Chase & Co. (CEDEAR)' },
+  { symbol: 'BAC', name: 'Bank of America (CEDEAR)' },
+  { symbol: 'BRK.B', name: 'Berkshire Hathaway Inc. (CEDEAR)' },
+];
+
 export async function searchStocks(input: StockSearchInput): Promise<StockSearchOutput> {
   return stockSearchFlow(input);
 }
@@ -36,42 +80,53 @@ const stockSearchFlow = ai.defineFlow(
     outputSchema: StockSearchOutputSchema,
   },
   async (input) => {
+    const q = (input.query || '').trim().toLowerCase();
+    if (!q) {
+      return { results: [] };
+    }
+
+    const localMatches = POPULAR_STOCKS.filter(
+      (s) => s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
+    );
+
     const apiKey = process.env.FINNHUB_API_KEY;
-    if (!apiKey) {
-      console.warn('La clave de API de Finnhub no está configurada. La búsqueda de acciones estará deshabilitada. Por favor, añade FINNHUB_API_KEY a tu archivo .env para habilitarla.');
-      return { results: [] };
-    }
+    if (apiKey) {
+      const url = `https://finnhub.io/api/v1/search?q=${encodeURIComponent(q)}&token=${apiKey}`;
+      try {
+        const response = await fetch(url);
+        if (response.ok) {
+          const data = await response.json();
+          if (data.result && Array.isArray(data.result)) {
+            const apiResults = data.result
+              .filter((match: any) => !match.symbol.includes('.') && !match.symbol.includes(':'))
+              .map((match: any) => ({
+                symbol: match.symbol,
+                name: match.description,
+              }));
 
-    if (!input.query) {
-      return { results: [] };
-    }
+            const combinedMap = new Map<string, string>();
+            localMatches.forEach((s) => combinedMap.set(s.symbol, s.name));
+            apiResults.forEach((s: any) => {
+              if (!combinedMap.has(s.symbol)) combinedMap.set(s.symbol, s.name);
+            });
 
-    const url = `https://finnhub.io/api/v1/search?q=${input.query}&token=${apiKey}`;
-
-    try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        console.error(`Finnhub API request failed with status ${response.status}`);
-        throw new Error(`Finnhub API request failed with status ${response.status}`);
+            return {
+              results: Array.from(combinedMap.entries()).map(([symbol, name]) => ({ symbol, name })),
+            };
+          }
+        }
+      } catch (error) {
+        console.warn('Finnhub search failed, falling back to local catalog:', error);
       }
-      const data = await response.json();
-
-      if (data.result && Array.isArray(data.result)) {
-        // Filter out non-common stock symbols and derivatives to simplify
-        const results = data.result
-          .filter((match: any) => !match.symbol.includes('.') && !match.symbol.includes(':'))
-          .map((match: any) => ({
-            symbol: match.symbol,
-            name: match.description,
-          }));
-        return { results };
-      }
-      
-      return { results: [] };
-
-    } catch (error) {
-      console.error('Error searching stocks:', error);
-      throw error;
     }
+
+    // Si no hay API key o falló Finnhub, devolver coincidencias locales
+    const results = [...localMatches];
+    const upperQ = q.toUpperCase();
+    if (!results.some((r) => r.symbol === upperQ) && upperQ.length >= 2) {
+      results.push({ symbol: upperQ, name: `${upperQ} (Activo personalizado)` });
+    }
+
+    return { results };
   }
 );

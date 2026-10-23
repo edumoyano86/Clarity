@@ -18,6 +18,9 @@ import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
 import { useToast } from '@/hooks/use-toast';
 import { NotificationsPopover } from '@/components/layout/notifications-popover';
+import { usePrivacy } from '@/context/privacy-context';
+import { Button } from '@/components/ui/button';
+import { Eye, EyeOff } from 'lucide-react';
 
 export default function HeaderClient() {
   const { user } = useUser();
@@ -25,6 +28,7 @@ export default function HeaderClient() {
   const firestore = useFirestore();
   const router = useRouter();
   const { toast } = useToast();
+  const { isPrivate, togglePrivacy } = usePrivacy();
   const [avatarSrc, setAvatarSrc] = useState<string>(user?.photoURL || "https://picsum.photos/seed/user/40/40");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -130,6 +134,17 @@ export default function HeaderClient() {
       <div className="flex-1">
         {/* Can add breadcrumbs or page title here */}
       </div>
+
+      {/* Modo Privacidad (Ocultar Saldos) */}
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={togglePrivacy}
+        className="h-9 w-9 rounded-full text-muted-foreground hover:text-foreground"
+        title={isPrivate ? "Mostrar saldos reales" : "Ocultar saldos (Modo Privacidad)"}
+      >
+        {isPrivate ? <EyeOff className="h-4 w-4 text-primary" /> : <Eye className="h-4 w-4" />}
+      </Button>
 
       {/* Centro Proactivo de Notificaciones */}
       <NotificationsPopover />

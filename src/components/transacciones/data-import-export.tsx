@@ -249,17 +249,17 @@ export function DataImportExport({
             Exporta tus movimientos para Excel o importa extractos bancarios y planillas CSV masivamente.
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          <Button onClick={handleExportCsv} variant="outline" className="w-full sm:w-auto">
+        <CardContent className="space-y-2">
+          <Button onClick={handleExportCsv} variant="outline" className="w-full justify-start">
             <Download className="mr-2 h-4 w-4" />
-            Exportar CSV
+            Exportar a Excel (CSV)
           </Button>
-          <Button onClick={() => fileInputRef.current?.click()} variant="default" className="w-full sm:w-auto">
+          <Button onClick={() => fileInputRef.current?.click()} variant="default" className="w-full justify-start">
             <Upload className="mr-2 h-4 w-4" />
             Importar Extracto CSV
           </Button>
-          <Button onClick={handleDownloadTemplate} variant="ghost" size="sm" className="w-full sm:w-auto text-xs text-muted-foreground">
-            Descargar Plantilla
+          <Button onClick={handleDownloadTemplate} variant="ghost" size="sm" className="w-full justify-center text-xs text-muted-foreground">
+            Descargar Plantilla CSV
           </Button>
         </CardContent>
       </Card>

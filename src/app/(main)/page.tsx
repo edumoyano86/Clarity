@@ -4,7 +4,7 @@ import { SummaryCards } from "@/components/dashboard/summary-cards";
 import { ExpensesChart } from "@/components/dashboard/expenses-chart";
 import { RecentTransactions } from "@/components/dashboard/recent-transactions";
 import { SavingsSuggestions } from "@/components/dashboard/savings-suggestions";
-import { Categoria, Appointment, Transaction, Investment, Account, WishlistItem } from "@/lib/definitions";
+import { Categoria, Appointment, Transaction, Investment, Account, WishlistItem, SavingsGoal, RecurringTransaction } from "@/lib/definitions";
 import { Button } from "@/components/ui/button";
 import { useCollection, useFirestore, useUser, useMemoFirebase } from "@/firebase";
 import { UpcomingAppointments } from "@/components/dashboard/upcoming-appointments";
@@ -21,6 +21,10 @@ import { Rule503020 } from "@/components/dashboard/rule-50-30-20";
 import { QuickStart } from "@/components/onboarding/quick-start";
 import { useDashboardPortfolio, type PortfolioPeriod } from "@/hooks/use-dashboard-portfolio";
 import { WalletsSummary } from "@/components/dashboard/wallets-summary";
+import { MonthlyReportDialog } from "@/components/dashboard/monthly-report-dialog";
+import { ClarityScoreWidget } from "@/components/dashboard/clarity-score-widget";
+import { CashFlowForecastCard } from "@/components/dashboard/cash-flow-forecast";
+import { MoneyLeaksWidget } from "@/components/dashboard/money-leaks-widget";
 
 type Periodo = 'mes_actual' | 'mes_pasado' | 'ultimos_3_meses' | 'ano_actual';
 
@@ -82,6 +86,18 @@ export default function DashboardPage() {
     return collection(firestore, 'users', user.uid, 'wishlist');
   }, [firestore, user]);
   const { data: wishlistItems, isLoading: loadingWishlist } = useCollection<WishlistItem>(wishlistQuery);
+
+  const savingsGoalsQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return collection(firestore, 'users', user.uid, 'savingsGoals');
+  }, [firestore, user]);
+  const { data: savingsGoals } = useCollection<SavingsGoal>(savingsGoalsQuery);
+
+  const recurringQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return collection(firestore, 'users', user.uid, 'recurringTransactions');
+  }, [firestore, user]);
+  const { data: recurringTransactions } = useCollection<RecurringTransaction>(recurringQuery);
 
   const dashboardData = useMemo(() => {
     if (!transactions || !categorias) return null;
@@ -265,7 +281,15 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-3xl font-bold font-headline">Resumen Financiero</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+            <MonthlyReportDialog
+              totalIngresos={dashboardData?.totalIngresos || 0}
+              totalGastos={dashboardData?.totalGastos || 0}
+              periodoLabel={getPeriodoLabel(periodo)}
+              topCategories={dashboardData?.gastosPorCategoria.map((c) => ({ name: c.name, amount: c.total })) || []}
+              needsAmount={(dashboardData?.totalIngresos || 0) * 0.5}
+              wantsAmount={(dashboardData?.totalIngresos || 0) * 0.3}
+            />
             {periodos.map(p => (
                 <Button
                     key={p.key}
@@ -291,6 +315,24 @@ export default function DashboardPage() {
             balance={dashboardData.balance}
             cuentasPorPagar={dashboardData.totalCuentasPorPagar}
             periodoLabel={getPeriodoLabel(periodo)}
+            totalInversiones={totalValue}
+          />
+
+          {/* Etapa 1: Termómetro de Fin de Mes & Flujo de Caja */}
+          <CashFlowForecastCard
+            transactions={transactions || []}
+            accounts={accounts || []}
+            recurring={recurringTransactions || []}
+          />
+
+          {/* Clarity Score: Salud Financiera (0 a 1000) */}
+          <ClarityScoreWidget
+            balance={dashboardData.balance}
+            totalIngresos={dashboardData.totalIngresos}
+            totalGastos={dashboardData.totalGastos}
+            pendingDebt={dashboardData.totalCuentasPorPagar}
+            savingsGoalsCount={savingsGoals?.length || 0}
+            transactionsCount={transactions?.length || 0}
           />
 
           {/* Regla Financiera 50 / 30 / 20 */}
@@ -327,6 +369,9 @@ export default function DashboardPage() {
               description="Tus mayores gastos individuales."
             />
           </div>
+
+          {/* Etapa 5: Auditor de Gastos Hormiga & Suscripciones (Detector de Fugas) */}
+          <MoneyLeaksWidget transactions={transactions || []} />
 
           {/* Grid de Paneles y Widgets informativos organizados en columnas */}
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
