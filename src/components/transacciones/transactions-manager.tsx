@@ -42,6 +42,7 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
         amount?: number;
         date?: Date;
         categoryId?: string;
+        suggestedCategoryName?: string;
     } | undefined>(undefined);
 
     const firestore = useFirestore();
@@ -64,7 +65,13 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
         setIsDialogOpen(true);
     };
 
-    const handleApplyExtractedScan = (data: { description: string; amount: number; date: Date; categoryId?: string }) => {
+    const handleApplyExtractedScan = (data: {
+        description: string;
+        amount: number;
+        date: Date;
+        categoryId?: string;
+        suggestedCategoryName?: string;
+    }) => {
         setPrefilledScanData(data);
         setSelectedTransaction(undefined);
         setActiveTab('gasto');

@@ -9,16 +9,18 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
-import { CalendarIcon, Loader2, Sparkles, Camera } from 'lucide-react';
+import { CalendarIcon, Loader2, Sparkles, Camera, Plus, FolderPlus, Check, X, Tag } from 'lucide-react';
 import { format } from 'date-fns';
 import { Calendar } from '../ui/calendar';
 import { cn } from '@/lib/utils';
 import { es } from 'date-fns/locale';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Categoria, Transaction, Account } from '@/lib/definitions';
+import { Categoria, Transaction, Account, CategoryClassification } from '@/lib/definitions';
 import { useFirestore } from '@/firebase';
 import { collection, addDoc, doc, setDoc, runTransaction } from 'firebase/firestore';
 import { scanReceiptWithAI } from '@/ai/flows/receipt-scanner';
+import { availableIcons } from '@/lib/icons';
+import { Icon } from '../icons';
 
 const TransactionSchema = z.object({
   id: z.string().optional(),
@@ -36,7 +38,7 @@ interface TransactionFormProps {
     accounts: Account[];
     userId: string;
     transaction?: Transaction;
-    initialData?: Partial<FormValues>;
+    initialData?: Partial<FormValues> & { suggestedCategoryName?: string };
     onFormSuccess: () => void;
     activeTab: 'ingreso' | 'gasto';
 }
@@ -47,6 +49,71 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
     const [isLoading, setIsLoading] = useState(false);
     const [isScanning, setIsScanning] = useState(false);
     const receiptInputRef = React.useRef<HTMLInputElement>(null);
+
+    // Estados para creación rápida de categoría dentro del formulario
+    const [isCreatingCategory, setIsCreatingCategory] = useState(false);
+    const [newCategoryName, setNewCategoryName] = useState('');
+    const [newCategoryIcon, setNewCategoryIcon] = useState('ShoppingBag');
+    const [newCategoryClassification, setNewCategoryClassification] = useState<CategoryClassification>('necesidad');
+    const [newCategoryBudget, setNewCategoryBudget] = useState('');
+    const [isSavingCategory, setIsSavingCategory] = useState(false);
+    const [recentlyCreatedCategory, setRecentlyCreatedCategory] = useState<Categoria | null>(null);
+
+    const displayCategories = React.useMemo(() => {
+        if (!recentlyCreatedCategory) return categorias;
+        if (categorias.some(c => c.id === recentlyCreatedCategory.id)) return categorias;
+        return [...categorias, recentlyCreatedCategory];
+    }, [categorias, recentlyCreatedCategory]);
+
+    const handleQuickCreateCategory = async () => {
+        if (!firestore || !userId) {
+            toast({ title: 'Error', description: 'Servicio de base de datos no disponible', variant: 'destructive' });
+            return;
+        }
+        if (!newCategoryName.trim()) {
+            toast({ title: 'Atención', description: 'Por favor ingresa un nombre para la categoría.', variant: 'destructive' });
+            return;
+        }
+
+        setIsSavingCategory(true);
+        try {
+            const collectionRef = collection(firestore, 'users', userId, 'expenseCategories');
+            const budgetNum = parseFloat(newCategoryBudget);
+            const categoryData = {
+                name: newCategoryName.trim(),
+                icono: newCategoryIcon || 'ShoppingBag',
+                classification: newCategoryClassification || 'necesidad',
+                budget: !isNaN(budgetNum) && budgetNum > 0 ? budgetNum : 0,
+            };
+
+            const docRef = await addDoc(collectionRef, categoryData);
+            const createdCat: Categoria = {
+                id: docRef.id,
+                ...categoryData,
+            };
+
+            setRecentlyCreatedCategory(createdCat);
+            setValue('categoryId', docRef.id, { shouldValidate: true });
+
+            toast({
+                title: 'Categoría creada',
+                description: `Se creó "${createdCat.name}" y se asignó a este gasto.`,
+            });
+
+            setNewCategoryName('');
+            setNewCategoryBudget('');
+            setIsCreatingCategory(false);
+        } catch (error: any) {
+            console.error('Error al crear categoría rápida:', error);
+            toast({
+                title: 'Error al crear categoría',
+                description: error?.message || 'No se pudo guardar la categoría.',
+                variant: 'destructive',
+            });
+        } finally {
+            setIsSavingCategory(false);
+        }
+    };
     
     const { register, handleSubmit, formState: { errors }, control, reset, watch, setValue } = useForm<FormValues>({
         resolver: zodResolver(TransactionSchema),
@@ -90,7 +157,14 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                         );
                         if (matched) {
                             setValue('categoryId', matched.id);
+                        } else {
+                            // Si la categoría sugerida no existe, la pre-cargamos en el creador rápido
+                            setNewCategoryName(result.suggestedCategory);
+                            setIsCreatingCategory(true);
                         }
+                    } else if (result.suggestedCategory) {
+                        setNewCategoryName(result.suggestedCategory);
+                        setIsCreatingCategory(true);
                     }
 
                     toast({
@@ -135,6 +209,10 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                 date: initialData.date ? new Date(initialData.date) : new Date(),
                 accountId: '',
             });
+            if (initialData.suggestedCategoryName && !initialData.categoryId) {
+                setNewCategoryName(initialData.suggestedCategoryName);
+                setIsCreatingCategory(true);
+            }
         } else {
             reset({
                 id: '',
@@ -358,21 +436,84 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
             )}
 
             {activeTab === 'gasto' && !isPayingAccount && (
-                <div>
-                    <Label htmlFor="categoryId">Categoría</Label>
+                <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                        <Label htmlFor="categoryId">Categoría</Label>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setIsCreatingCategory(!isCreatingCategory)}
+                            className="h-6 text-xs text-primary hover:text-primary px-1.5 gap-1 font-medium"
+                        >
+                            {isCreatingCategory ? (
+                                <>
+                                    <X className="h-3 w-3" />
+                                    <span>Cerrar creador</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Plus className="h-3 w-3" />
+                                    <span>Nueva Categoría</span>
+                                </>
+                            )}
+                        </Button>
+                    </div>
+
+                    {/* Si no hay categorías creadas aún, aviso amistoso */}
+                    {displayCategories.length === 0 && !isCreatingCategory && (
+                        <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 p-3 flex items-center justify-between gap-2 text-xs">
+                            <span className="text-muted-foreground">
+                                No tienes categorías de gastos creadas aún.
+                            </span>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setIsCreatingCategory(true)}
+                                className="h-7 text-xs gap-1 border-amber-500/40 text-amber-700 dark:text-amber-300"
+                            >
+                                <Plus className="h-3 w-3" />
+                                Crear Primera Categoría
+                            </Button>
+                        </div>
+                    )}
+
+                    {/* Selector de categoría desplegable */}
                     <Controller
                         name="categoryId"
                         control={control}
                         rules={{ required: activeTab === 'gasto' && !isPayingAccount ? 'La categoría es requerida' : false }}
                         render={({ field }) => (
-                            <Select onValueChange={field.onChange} value={field.value}>
+                            <Select
+                                onValueChange={(val) => {
+                                    if (val === '__create_new__') {
+                                        setIsCreatingCategory(true);
+                                    } else {
+                                        field.onChange(val);
+                                    }
+                                }}
+                                value={field.value}
+                            >
                                 <SelectTrigger>
                                     <SelectValue placeholder="Selecciona una categoría" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {categorias.map(cat => (
+                                    <SelectItem
+                                        value="__create_new__"
+                                        className="text-primary font-medium focus:text-primary focus:bg-primary/10 border-b mb-1 pb-2"
+                                    >
+                                        <div className="flex items-center gap-2">
+                                            <FolderPlus className="h-4 w-4 text-primary" />
+                                            <span>+ Crear nueva categoría aquí...</span>
+                                        </div>
+                                    </SelectItem>
+                                    {displayCategories.map(cat => (
                                         <SelectItem key={cat.id} value={cat.id}>
-                                            {cat.name}
+                                            <div className="flex items-center gap-2">
+                                                {cat.icono && <Icon name={cat.icono} className="h-3.5 w-3.5 text-muted-foreground" />}
+                                                <span>{cat.name}</span>
+                                            </div>
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -380,6 +521,128 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                         )}
                     />
                     {errors.categoryId && <p className="text-sm text-destructive">{errors.categoryId.message}</p>}
+
+                    {/* Formulario Inline para Crear Categoría en el momento sin salir del modal */}
+                    {isCreatingCategory && (
+                        <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 space-y-3 animate-in fade-in slide-in-from-top-1">
+                            <div className="flex items-center justify-between pb-1 border-b border-primary/20">
+                                <span className="text-xs font-semibold flex items-center gap-1.5 text-primary">
+                                    <FolderPlus className="h-4 w-4" />
+                                    Crear Categoría en el momento
+                                </span>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground"
+                                    onClick={() => setIsCreatingCategory(false)}
+                                >
+                                    <X className="h-3.5 w-3.5" />
+                                </Button>
+                            </div>
+
+                            <div className="space-y-2">
+                                <div>
+                                    <Label htmlFor="quick-cat-name" className="text-xs font-medium">Nombre de la Categoría</Label>
+                                    <Input
+                                        id="quick-cat-name"
+                                        placeholder="Ej: Combustible, Mascotas, Farmacia"
+                                        value={newCategoryName}
+                                        onChange={(e) => setNewCategoryName(e.target.value)}
+                                        className="h-8 text-xs bg-background mt-1"
+                                        autoFocus
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <Label htmlFor="quick-cat-icon" className="text-xs font-medium">Icono</Label>
+                                        <Select value={newCategoryIcon} onValueChange={setNewCategoryIcon}>
+                                            <SelectTrigger id="quick-cat-icon" className="h-8 text-xs bg-background mt-1">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent className="max-h-56">
+                                                {availableIcons.map((iconInfo) => (
+                                                    <SelectItem key={iconInfo.name} value={iconInfo.name} className="text-xs">
+                                                        <div className="flex items-center gap-2">
+                                                            <Icon name={iconInfo.name} className="h-3.5 w-3.5" />
+                                                            <span>{iconInfo.label}</span>
+                                                        </div>
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    <div>
+                                        <Label htmlFor="quick-cat-class" className="text-xs font-medium">Regla 50/30/20</Label>
+                                        <Select
+                                            value={newCategoryClassification}
+                                            onValueChange={(val: any) => setNewCategoryClassification(val)}
+                                        >
+                                            <SelectTrigger id="quick-cat-class" className="h-8 text-xs bg-background mt-1">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="necesidad" className="text-xs">
+                                                    🟢 50% Necesidad
+                                                </SelectItem>
+                                                <SelectItem value="deseo" className="text-xs">
+                                                    🟡 30% Deseo
+                                                </SelectItem>
+                                                <SelectItem value="ahorro" className="text-xs">
+                                                    🔵 20% Ahorro
+                                                </SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <Label htmlFor="quick-cat-budget" className="text-xs font-medium">Presupuesto Mensual Límite (Opcional)</Label>
+                                    <Input
+                                        id="quick-cat-budget"
+                                        type="number"
+                                        placeholder="Ej: 50000"
+                                        value={newCategoryBudget}
+                                        onChange={(e) => setNewCategoryBudget(e.target.value)}
+                                        className="h-8 text-xs bg-background mt-1"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2 pt-1 border-t border-primary/20">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 text-xs"
+                                    onClick={() => setIsCreatingCategory(false)}
+                                >
+                                    Cancelar
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-7 text-xs gap-1.5"
+                                    disabled={isSavingCategory || !newCategoryName.trim()}
+                                    onClick={handleQuickCreateCategory}
+                                >
+                                    {isSavingCategory ? (
+                                        <>
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            Guardando...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Check className="h-3.5 w-3.5" />
+                                            Crear y Asignar
+                                        </>
+                                    )}
+                                </Button>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
             

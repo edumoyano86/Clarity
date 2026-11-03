@@ -37,6 +37,7 @@ interface ReceiptScannerDialogProps {
     amount: number;
     date: Date;
     categoryId?: string;
+    suggestedCategoryName?: string;
   }) => void;
 }
 
@@ -130,6 +131,7 @@ export function ReceiptScannerDialog({ categorias, onApplyExtractedData }: Recei
       amount: scanResult.amount,
       date,
       categoryId: matchedCategoryId || undefined,
+      suggestedCategoryName: !matchedCategoryId ? scanResult.suggestedCategory : undefined,
     });
 
     setIsOpen(false);
