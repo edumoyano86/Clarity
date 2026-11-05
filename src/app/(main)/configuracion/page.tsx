@@ -37,6 +37,8 @@ import {
   Loader2,
   Database,
   CheckCircle2,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { seedDefaultCategoriesIfEmpty } from '@/lib/seed-categories';
 import { BankSyncManager } from '@/components/open-banking/bank-sync-manager';
@@ -56,6 +58,25 @@ export default function ConfiguracionPage() {
   const [isSeeding, setIsSeeding] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
+  // Bóveda Oscura (+18) Sentinel Security Settings
+  const [isAdultVerified, setIsAdultVerified] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return localStorage.getItem('clarity_vault_adult_verified') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [isVaultLocked, setIsVaultLocked] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return localStorage.getItem('clarity_vault_locked') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
   useEffect(() => {
     if (user?.displayName) {
       setDisplayName(user.displayName);
@@ -67,10 +88,46 @@ export default function ConfiguracionPage() {
           if (data?.displayName) setDisplayName(data.displayName);
           if (data?.preferredCurrency) setPreferredCurrency(data.preferredCurrency);
           if (data?.dollarType) setDollarType(data.dollarType);
+          if (data?.isAdultVerified !== undefined) {
+            setIsAdultVerified(Boolean(data.isAdultVerified));
+          }
         }
       }).catch((e) => console.warn('Error al cargar ajustes de usuario:', e));
     }
   }, [user, firestore]);
+
+  const handleToggleVaultLock = (newLocked: boolean) => {
+    setIsVaultLocked(newLocked);
+    try {
+      localStorage.setItem('clarity_vault_locked', String(newLocked));
+    } catch {}
+    toast({
+      title: newLocked ? 'Bóveda Oscura Bloqueada' : 'Bóveda Oscura Desbloqueada',
+      description: newLocked
+        ? 'El canal está bloqueado. Mostrará pantalla de desbloqueo rápido.'
+        : 'El canal ahora es accesible directamente.',
+    });
+  };
+
+  const handleVerifyAdultInConfig = async () => {
+    setIsAdultVerified(true);
+    setIsVaultLocked(false);
+    try {
+      localStorage.setItem('clarity_vault_adult_verified', 'true');
+      localStorage.setItem('clarity_vault_locked', 'false');
+    } catch {}
+    if (user?.uid && firestore) {
+      try {
+        await setDoc(doc(firestore, 'users', user.uid), { isAdultVerified: true }, { merge: true });
+      } catch (e) {
+        console.warn('Error al guardar verificación en Firestore:', e);
+      }
+    }
+    toast({
+      title: 'Mayoría de edad confirmada (+18)',
+      description: 'Verificación guardada permanentemente en tu cuenta de Clarity.',
+    });
+  };
 
   const handleSavePreferences = async () => {
     if (!firestore || !user) return;
@@ -363,6 +420,74 @@ export default function ConfiguracionPage() {
                 )}
                 Cargar Categorías 50/30/20
               </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Sentinel // Privacidad y Bóveda Oscura (+18) */}
+        <Card className="border-border">
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Lock className="h-5 w-5 text-rose-500" />
+              <CardTitle>Sentinel // Privacidad y Bóveda Oscura (+18)</CardTitle>
+            </div>
+            <CardDescription>
+              Controla la protección y el acceso al canal de contenido para adultos de Sentinel. Tu verificación de edad se guarda permanentemente en tu cuenta de Clarity.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 text-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2 border-b">
+              <div className="space-y-0.5">
+                <span className="font-medium text-foreground">Verificación de Mayoría de Edad (+18)</span>
+                <p className="text-xs text-muted-foreground">
+                  {isAdultVerified
+                    ? 'Verificado permanentemente para tu cuenta Clarity.'
+                    : 'Aún no has confirmado que eres mayor de 18 años.'}
+                </p>
+              </div>
+              <div>
+                {isAdultVerified ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Verificado (+18)
+                  </span>
+                ) : (
+                  <Button size="sm" variant="outline" onClick={handleVerifyAdultInConfig} className="text-xs">
+                    Confirmar +18 ahora
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2">
+              <div className="space-y-0.5">
+                <span className="font-medium text-foreground">Estado de Protección del Canal</span>
+                <p className="text-xs text-muted-foreground">
+                  {isVaultLocked
+                    ? '🔒 Bloqueado: Muestra pantalla de desbloqueo rápido para proteger tu privacidad.'
+                    : '🔓 Desbloqueado: Acceso directo al canal en vivo.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {isVaultLocked ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleToggleVaultLock(false)}
+                    className="border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10 gap-1.5 text-xs"
+                  >
+                    <Unlock className="w-3.5 h-3.5" /> Desbloquear Bóveda
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleToggleVaultLock(true)}
+                    className="border-rose-500/30 text-rose-600 hover:bg-rose-500/10 gap-1.5 text-xs"
+                  >
+                    <Lock className="w-3.5 h-3.5" /> Bloquear Bóveda
+                  </Button>
+                )}
+              </div>
             </div>
           </CardContent>
         </Card>

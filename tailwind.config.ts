@@ -75,6 +75,10 @@ export default {
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
       },
+      boxShadow: {
+        glass: '0 8px 32px 0 rgba(0, 0, 0, 0.37)',
+        'neon-glow': '0 0 20px -5px rgba(59, 130, 246, 0.5)',
+      },
       keyframes: {
         'accordion-down': {
           from: {

@@ -15,18 +15,21 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth, useUser, useFirestore } from '@/firebase';
 import { signOut, updateProfile } from 'firebase/auth';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import { useToast } from '@/hooks/use-toast';
 import { NotificationsPopover } from '@/components/layout/notifications-popover';
 import { usePrivacy } from '@/context/privacy-context';
 import { Button } from '@/components/ui/button';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, Radio } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 export default function HeaderClient() {
   const { user } = useUser();
   const auth = useAuth();
   const firestore = useFirestore();
   const router = useRouter();
+  const pathname = usePathname();
+  const isSentinel = pathname === '/sentinel' || pathname?.startsWith('/sentinel');
   const { toast } = useToast();
   const { isPrivate, togglePrivacy } = usePrivacy();
   const [avatarSrc, setAvatarSrc] = useState<string>(user?.photoURL || "https://picsum.photos/seed/user/40/40");
@@ -127,31 +130,51 @@ export default function HeaderClient() {
   };
 
   return (
-    <header className="sticky top-0 z-10 flex h-16 items-center gap-4 border-b bg-background/80 px-4 backdrop-blur-sm sm:px-6">
-      <div className="md:hidden">
-        <SidebarTrigger />
+    <header
+      className={cn(
+        "sticky top-0 z-20 flex items-center gap-3 transition-all",
+        isSentinel
+          ? "h-10 px-3 sm:px-4 bg-zinc-950/90 border-b border-white/5 backdrop-blur-md text-zinc-300"
+          : "h-16 px-4 sm:px-6 border-b bg-background/80 backdrop-blur-sm"
+      )}
+    >
+      <div>
+        <SidebarTrigger
+          className={cn(
+            isSentinel && "text-zinc-400 hover:text-white hover:bg-zinc-900 border border-white/5 h-7 w-7"
+          )}
+        />
       </div>
-      <div className="flex-1">
-        {/* Can add breadcrumbs or page title here */}
+      <div className="flex-1 flex items-center gap-2">
+        {isSentinel && (
+          <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+            <span className="font-semibold text-zinc-200 uppercase tracking-widest text-[11px] hidden sm:inline">
+              Sentinel Hub
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Modo Privacidad (Ocultar Saldos) */}
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={togglePrivacy}
-        className="h-9 w-9 rounded-full text-muted-foreground hover:text-foreground"
-        title={isPrivate ? "Mostrar saldos reales" : "Ocultar saldos (Modo Privacidad)"}
-      >
-        {isPrivate ? <EyeOff className="h-4 w-4 text-primary" /> : <Eye className="h-4 w-4" />}
-      </Button>
+      {/* Modo Privacidad (Ocultar Saldos) - solo si no está en Sentinel */}
+      {!isSentinel && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={togglePrivacy}
+          className="h-9 w-9 rounded-full text-muted-foreground hover:text-foreground"
+          title={isPrivate ? "Mostrar saldos reales" : "Ocultar saldos (Modo Privacidad)"}
+        >
+          {isPrivate ? <EyeOff className="h-4 w-4 text-primary" /> : <Eye className="h-4 w-4" />}
+        </Button>
+      )}
 
       {/* Centro Proactivo de Notificaciones */}
-      <NotificationsPopover />
+      {!isSentinel && <NotificationsPopover />}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Avatar className="cursor-pointer">
+          <Avatar className={cn("cursor-pointer", isSentinel ? "h-7 w-7 border border-white/10" : "")}>
             <AvatarImage src={avatarSrc} alt={user?.email || 'Usuario'} />
             <AvatarFallback>{user?.email?.[0].toUpperCase() || 'U'}</AvatarFallback>
           </Avatar>

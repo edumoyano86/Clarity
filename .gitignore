@@ -27,6 +27,10 @@ pnpm-debug.log*
 # vercel
 .vercel
 
+# sentinel legacy standalone folder
+Sentinel/
+INSTRUCCIONES_FUSION_SENTINEL_CLARITY.txt
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

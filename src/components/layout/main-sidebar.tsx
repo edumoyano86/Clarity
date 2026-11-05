@@ -23,6 +23,7 @@ import {
   Sparkles,
   Users,
   Flame,
+  Compass,
 } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "@/components/logo";
@@ -33,6 +34,7 @@ const menuItems = [
   { href: "/cuentas", label: "Cuentas", icon: Wallet },
   { href: "/compartido", label: "Finanzas Compartidas", icon: Users },
   { href: "/deseos", label: "Deseos y Prioridades", icon: Sparkles },
+  { href: "/sentinel", label: "Sentinel Hub", icon: Compass },
   { href: "/categorias", label: "Categorías", icon: Shapes },
   { href: "/inversiones", label: "Inversiones", icon: AreaChart },
   { href: "/simulador-fire", label: "Simulador F.I.R.E.", icon: Flame },
@@ -46,7 +48,7 @@ export function MainSidebar() {
   return (
     <>
       <SidebarHeader>
-        <Logo className="text-sidebar-foreground group-data-[collapsible=icon]:hidden"/>
+        <Logo className="text-sidebar-foreground"/>
       </SidebarHeader>
       <SidebarContent>
         <SidebarMenu>
@@ -55,10 +57,12 @@ export function MainSidebar() {
               <SidebarMenuButton
                 isActive={pathname === item.href}
                 tooltip={item.label}
-                icon={<item.icon />}
                 asChild
               >
-                <Link href={item.href}>{item.label}</Link>
+                <Link href={item.href} className="flex items-center gap-2.5 w-full h-full group-data-[collapsible=icon]:justify-center cursor-pointer">
+                  <item.icon className="h-4 w-4 shrink-0 pointer-events-none" />
+                  <span className="truncate group-data-[collapsible=icon]:hidden">{item.label}</span>
+                </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
@@ -68,22 +72,26 @@ export function MainSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
-              icon={<Settings />}
               tooltip="Configuración"
               isActive={pathname === "/configuracion"}
               asChild
             >
-              <Link href="/configuracion">Configuración</Link>
+              <Link href="/configuracion" className="flex items-center gap-2.5 w-full h-full group-data-[collapsible=icon]:justify-center cursor-pointer">
+                <Settings className="h-4 w-4 shrink-0 pointer-events-none" />
+                <span className="truncate group-data-[collapsible=icon]:hidden">Configuración</span>
+              </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton
-              icon={<CircleHelp />}
               tooltip="Contacto y Ayuda"
               isActive={pathname === "/soporte"}
               asChild
             >
-              <Link href="/soporte">Contacto y Ayuda</Link>
+              <Link href="/soporte" className="flex items-center gap-2.5 w-full h-full group-data-[collapsible=icon]:justify-center cursor-pointer">
+                <CircleHelp className="h-4 w-4 shrink-0 pointer-events-none" />
+                <span className="truncate group-data-[collapsible=icon]:hidden">Contacto y Ayuda</span>
+              </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

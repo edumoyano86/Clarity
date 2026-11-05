@@ -576,12 +576,7 @@ const SidebarMenuButton = React.forwardRef<
         className={cn(sidebarMenuButtonVariants({ variant, size, className }))}
         {...props}
       >
-        {asChild ? (
-            <div className="flex gap-2 items-center">
-                {icon}
-                {children}
-            </div>
-        ) : buttonContent }
+        {asChild ? children : buttonContent}
       </Comp>
     )
 
