@@ -22,17 +22,23 @@ const FALLBACK_IMAGES = {
   'Bóveda Oscura': 'https://images.unsplash.com/photo-1508739773434-c26b3d09e071?auto=format&fit=crop&w=1200&q=80',
 };
 
-async function fetchViaProxy(url) {
+async function fetchViaProxy(url, timeoutMs = 11000) {
   let target = `${LOCAL_PROXY}${encodeURIComponent(url)}`;
   if (typeof window === 'undefined') {
     const origin = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
     target = `${origin}${LOCAL_PROXY}${encodeURIComponent(url)}`;
   }
-  const res = await fetch(target);
-  if (!res.ok) {
-    throw new Error(`Proxy error HTTP ${res.status}`);
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(target, controller ? { signal: controller.signal } : undefined);
+    if (!res.ok) {
+      throw new Error(`Proxy error HTTP ${res.status}`);
+    }
+    return await res.text();
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  return await res.text();
 }
 
 function toSlug(str) {
@@ -675,316 +681,665 @@ const VAULT_TOPIC_TRANSLATIONS = {
   'anal': 'anal',
   'cosplay': 'cosplay',
   'vintage': 'retro vintage',
+  'retro': 'retro vintage',
   'bdsm': 'bdsm',
   'hd 4k': '4k 1080p',
+  '4k': '4k 1080p',
+  'rubia': 'blonde',
+  'morena': 'brunette',
+  'pelirroja': 'redhead',
+  'interracial': 'interracial',
   'todos': '',
 };
 
-function parseDurationToSeconds(dur) {
+export function parseDurationToSeconds(dur) {
   if (typeof dur === 'number') return dur;
   if (!dur || typeof dur !== 'string') return 0;
-  const clean = dur.replace(/⏱️|\s+|•|Gratis|HD|Video/gi, '').trim();
-  const timeMatch = clean.match(/(\d+):(\d+):(\d+)/);
-  if (timeMatch) {
-    return parseInt(timeMatch[1], 10) * 3600 + parseInt(timeMatch[2], 10) * 60 + parseInt(timeMatch[3], 10);
+
+  // 1. HH:MM:SS (e.g. '1:05:20')
+  const hms = dur.match(/(\d{1,2}):(\d{2}):(\d{2})/);
+  if (hms) {
+    return parseInt(hms[1], 10) * 3600 + parseInt(hms[2], 10) * 60 + parseInt(hms[3], 10);
   }
-  const minSecMatch = clean.match(/(\d+):(\d+)/);
-  if (minSecMatch) {
-    return parseInt(minSecMatch[1], 10) * 60 + parseInt(minSecMatch[2], 10);
+
+  // 2. MM:SS (e.g. '12:34' o '38:44')
+  const ms = dur.match(/(\d{1,3}):(\d{2})/);
+  if (ms) {
+    return parseInt(ms[1], 10) * 60 + parseInt(ms[2], 10);
   }
-  const minOnlyMatch = clean.match(/(\d+)\s*min/i) || clean.match(/^(\d+)$/);
-  if (minOnlyMatch) {
-    return parseInt(minOnlyMatch[1], 10) * 60;
+
+  // 3. X h Y min (e.g. '1 h 12 min', '1h20m')
+  const hMin = dur.match(/(\d+)\s*h(?:our|ours|ora|oras)?\s*(\d+)?\s*(?:min|m)?/i);
+  if (hMin && hMin[1]) {
+    const hours = parseInt(hMin[1], 10) * 3600;
+    const mins = hMin[2] ? parseInt(hMin[2], 10) * 60 : 0;
+    return hours + mins;
   }
+
+  // 4. X min (e.g. '10 min', '8min')
+  const minOnly = dur.match(/(\d+)\s*(?:min|m)(?:ute|utes|inutos)?\b/i);
+  if (minOnly) {
+    return parseInt(minOnly[1], 10) * 60;
+  }
+
+  // 5. X sec (e.g. '82 sec', '45s')
+  const secOnly = dur.match(/(\d+)\s*(?:sec|s)(?:ond|onds|egundos)?\b/i);
+  if (secOnly) {
+    return parseInt(secOnly[1], 10);
+  }
+
+  // 6. Número numérico puro en segundos (e.g. '754')
+  const bareNum = dur.match(/^(\d+(?:\.\d+)?)$/);
+  if (bareNum) {
+    return Math.round(parseFloat(bareNum[1]));
+  }
+
   return 0;
 }
 
-export async function fetchVaultFeed({ 
-  provider = 'all', 
-  orientation = 'Todo', 
-  topic = '', 
+const HTML_ENTITY_MAP = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  aacute: 'á',
+  eacute: 'é',
+  iacute: 'í',
+  oacute: 'ó',
+  uacute: 'ú',
+  ntilde: 'ñ',
+  Aacute: 'Á',
+  Eacute: 'É',
+  Iacute: 'Í',
+  Oacute: 'Ó',
+  Uacute: 'Ú',
+  Ntilde: 'Ñ',
+  uuml: 'ü',
+  Uuml: 'Ü',
+};
+
+/** Decodes common named and numeric HTML entities returned by video scrapers. */
+function decodeHtmlEntities(str) {
+  if (!str || typeof str !== 'string') return '';
+  return str
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+    })
+    .replace(/&([a-zA-Z]+);/g, (full, name) => HTML_ENTITY_MAP[name] ?? full)
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Rejects PPV, premium-only, or cam/creator promo cards so only free videos remain. */
+function isPaidOrPromoContent(text = '') {
+  return /\b(faphouse|xvideos\.red|video-red-mark|is-red|onlyfans\.com|stripchat|chaturbate|livejasmin|bongacams|fansly\.com|manyvids|buy video|ppv|premium only)\b/i.test(text);
+}
+
+/** Checks whether a parsed duration matches the active vault duration bucket. */
+function matchesVaultDuration(durationSec, durationFilter = 'all') {
+  if (durationFilter === 'short') return durationSec >= 25 && durationSec < 600;
+  if (durationFilter === 'medium') return durationSec >= 600 && durationSec <= 1200;
+  if (durationFilter === 'long') return durationSec > 1200;
+  // Filter ultra-short (<25s) cam/promo snippets when duration filter is open
+  return durationSec === 0 || durationSec >= 25;
+}
+
+/** Normalizes Spanish UI orientation and translates topic keywords for adult engines. */
+function normalizeVaultQuery({ orientation = 'Todo', topic = '', searchTerm = '' }) {
+  const ori = (orientation || 'Todo').toLowerCase();
+  const translatePart = (raw) => {
+    const clean = (raw || '').trim().replace(/^#+/, '').toLowerCase();
+    if (!clean || clean === 'todos') return '';
+    if (VAULT_TOPIC_TRANSLATIONS[clean] !== undefined) {
+      return VAULT_TOPIC_TRANSLATIONS[clean];
+    }
+    return raw.trim().replace(/^#+/, '');
+  };
+
+  const parts = [translatePart(searchTerm), translatePart(topic)].filter(Boolean);
+  let query = parts.join(' ').trim();
+
+  const isGay = ori === 'gay' || (ori === 'todo' && /\b(gay|twink|femboy|bear)\b/i.test(query));
+  const isTrans = ori === 'trans' || ori === 'transgender' || (ori === 'todo' && /\b(trans|shemale|ladyboy|ts)\b/i.test(query));
+  const isBi = ori === 'bi' || ori === 'bisexual';
+  const isHetero = ori === 'hetero' || ori === 'straight';
+
+  if (isGay && /\blatina\b/i.test(query)) {
+    query = query.replace(/\blatina\b/gi, 'latino');
+  }
+
+  return { ori, isGay, isTrans, isBi, isHetero, query };
+}
+
+/** Filters obvious wrong-orientation false positives in gay search feeds. */
+function isCleanOrientationMatch(text = '', { isGay, isTrans, isHetero }) {
+  if (isGay) {
+    const hasStraightFemaleTerms = /\b(girlfriend|wife|housewife|stepmom|stepsis|lesbian|pussy|tits|boobs|vagina)\b/i.test(text);
+    const hasMaleOrQueerTerms = /\b(gay|twink|femboy|hunk|bareback|daddy|cock|muscle|man|men|boy|trans|shemale)\b/i.test(text);
+    if (hasStraightFemaleTerms && !hasMaleOrQueerTerms) return false;
+  }
+  if (isHetero && /\b(transgender|shemale|ladyboy)\b/i.test(text) && !/\blesbian\b/i.test(text)) {
+    return false;
+  }
+  if (isTrans) {
+    // Allow general trans/shemale results returned by dedicated trans endpoints
+    return true;
+  }
+  return true;
+}
+
+function formatDurationBadge(seconds) {
+  if (!seconds || seconds <= 0) return '⏱️ Gratis';
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  if (hrs > 0) {
+    return `⏱️ ${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `⏱️ ${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+/** Scrapes free videos from XVideos using typef and durf server filters. */
+async function fetchXVideosItems({ query, isGay, isTrans, isBi, duration, maxItems = 18 }) {
+  const durf =
+    duration === 'short' ? '&durf=3-10min' :
+    duration === 'medium' ? '&durf=10-20min' :
+    duration === 'long' ? '&durf=20min_more' : '';
+
+  // Direct category pages (/gay, /trans) drop search/durf params if appended directly,
+  // and /best returns 0 video cards on SSR; use / for default homepage or /?k=... for search/duration.
+  let url;
+  if (query || duration !== 'all') {
+    if (isGay) {
+      url = `https://www.xvideos.com/?k=${encodeURIComponent(query || 'gay')}&typef=gay${durf}`;
+    } else if (isTrans) {
+      url = `https://www.xvideos.com/?k=${encodeURIComponent(query || 'trans')}&typef=shemale${durf}`;
+    } else if (isBi) {
+      url = `https://www.xvideos.com/?k=${encodeURIComponent(query ? `bisexual ${query}` : 'bisexual')}${durf}`;
+    } else {
+      url = `https://www.xvideos.com/?k=${encodeURIComponent(query || 'hd')}${durf}`;
+    }
+  } else if (isGay) {
+    url = 'https://www.xvideos.com/gay';
+  } else if (isTrans) {
+    url = 'https://www.xvideos.com/trans';
+  } else if (isBi) {
+    url = 'https://www.xvideos.com/?k=bisexual';
+  } else {
+    url = 'https://www.xvideos.com/';
+  }
+
+  const html = await fetchViaProxy(url);
+  const blocks = html.split(/<div\b[^>]*\bid="video_([^"]+)"/);
+  const items = [];
+  const seen = new Set();
+
+  for (let i = 1; i + 1 < blocks.length && items.length < maxItems; i += 2) {
+    const eid = blocks[i];
+    const chunk = blocks[i + 1].slice(0, 2600);
+    if (!eid || isPaidOrPromoContent(chunk)) continue;
+
+    const hrefMatch = chunk.match(/href="(\/video[^"]+)"/);
+    if (!hrefMatch) continue;
+    const videoUrl = `https://www.xvideos.com${hrefMatch[1]}`;
+    if (seen.has(videoUrl)) continue;
+    seen.add(videoUrl);
+
+    const titleMatch =
+      chunk.match(/<p class="title">\s*<a[^>]+title="([^"]+)"/) ||
+      chunk.match(/\btitle="([^"]+)"/);
+    const rawTitle = decodeHtmlEntities(titleMatch?.[1] || '');
+    if (!rawTitle) continue;
+
+    const dataSrc = chunk.match(/data-src="([^"]+)"/)?.[1];
+    const plainSrc = chunk.match(/<img[^>]+src="([^"]+)"/)?.[1];
+    const thumb =
+      dataSrc && dataSrc.startsWith('http')
+        ? dataSrc
+        : plainSrc && plainSrc.startsWith('http') && !plainSrc.includes('lightbox-blank')
+          ? plainSrc
+          : FALLBACK_IMAGES['Bóveda Oscura'];
+
+    const durRaw = chunk.match(/<span class="duration">([^<]+)<\/span>/)?.[1] || '';
+    const durationSec = parseDurationToSeconds(durRaw);
+    if (!matchesVaultDuration(durationSec, duration)) continue;
+
+    const cleanId = hrefMatch[1].match(/\/video\.([a-zA-Z0-9]+)\//)?.[1] || eid;
+    items.push({
+      id: `xv-${cleanId}`,
+      title: rawTitle,
+      description: `Reproducción gratuita in-app (${rawTitle}).`,
+      url: videoUrl,
+      url_origen: videoUrl,
+      embed_url: `https://www.xvideos.com/embedframe/${cleanId}`,
+      image_url: thumb,
+      category: 'Bóveda Oscura',
+      sub_category: 'Bóveda Oscura',
+      source_name: 'XVideos',
+      badge: durationSec ? formatDurationBadge(durationSec) : (durRaw ? `⏱️ ${durRaw.trim()}` : '⏱️ Gratis'),
+      duration_sec: durationSec,
+      tags: ['XVideos', ...(query ? [query] : [])],
+      created_at: new Date().toISOString(),
+    });
+  }
+  return items;
+}
+
+/** Extracts hydrated video lists from xHamster window.initials JSON payload. */
+function extractXHamsterInitialsVideos(html) {
+  const idx = html.indexOf('window.initials=');
+  if (idx === -1) return [];
+  const start = idx + 'window.initials='.length;
+  const scriptEnd = html.indexOf('</script>', start);
+  if (scriptEnd === -1) return [];
+  const rawJson = html.slice(start, scriptEnd).trim().replace(/;$/, '');
+  try {
+    const parsed = JSON.parse(rawJson);
+    const list =
+      parsed?.searchResult?.videoThumbProps ||
+      parsed?.layoutPage?.videoListProps?.videoThumbProps ||
+      parsed?.layoutPage?.trendingVideoListProps?.videoThumbProps ||
+      [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Scrapes free videos from xHamster using hydrated window.initials JSON + HTML fallback. */
+async function fetchXHamsterItems({ query, isGay, isTrans, isBi, duration, maxItems = 18 }) {
+  let baseUrl;
+  if (isGay) {
+    baseUrl = query
+      ? `https://xhamster.com/gay/search/${encodeURIComponent(query)}`
+      : 'https://xhamster.com/gay';
+  } else if (isTrans) {
+    baseUrl = query
+      ? `https://xhamster.com/shemale/search/${encodeURIComponent(query)}`
+      : 'https://xhamster.com/shemale';
+  } else if (isBi) {
+    // /bisexual path returns 404 on xHamster; search endpoint handles bisexual queries reliably
+    baseUrl = `https://xhamster.com/search/${encodeURIComponent(query ? `bisexual ${query}` : 'bisexual')}`;
+  } else {
+    baseUrl = query
+      ? `https://xhamster.com/search/${encodeURIComponent(query)}`
+      : 'https://xhamster.com/best/weekly';
+  }
+
+  // On xHamster, ?min-duration=20 clamps to 10-30m, while ?min-duration=30 returns 30m+.
+  // Fetching both for 'long' captures full 20-30m and 30m+ catalogs cleanly.
+  const suffixes =
+    duration === 'short' ? ['?max-duration=10'] :
+    duration === 'medium' ? ['?min-duration=10&max-duration=20'] :
+    duration === 'long' ? ['?min-duration=30', '?min-duration=10&max-duration=30'] :
+    [''];
+
+  const htmlPages = await Promise.all(
+    suffixes.map((s) => fetchViaProxy(`${baseUrl}${s}`).catch(() => ''))
+  );
+
+  const items = [];
+  const seen = new Set();
+
+  for (const html of htmlPages) {
+    if (!html || items.length >= maxItems) continue;
+
+    // 1. Primary path: full 45-55 item hydrated JSON in window.initials
+    const jsonVideos = extractXHamsterInitialsVideos(html);
+    for (const v of jsonVideos) {
+      if (items.length >= maxItems) break;
+      if (!v || v.videoType !== 'video' || !v.pageURL || !v.title) continue;
+      if (v.pageURL.includes('/creators/') || seen.has(v.pageURL)) continue;
+      if (isPaidOrPromoContent(`${v.pageURL} ${v.title}`)) continue;
+
+      const videoId = v.pageURL.match(/-([a-zA-Z0-9]+)(?:[/?#]|$)/)?.[1];
+      if (!videoId) continue;
+
+      const durationSec = Number(v.duration) || 0;
+      if (!matchesVaultDuration(durationSec, duration)) continue;
+
+      seen.add(v.pageURL);
+      items.push({
+        id: `xh-${videoId}`,
+        title: decodeHtmlEntities(v.title),
+        description: 'Reproducción gratuita in-app en xHamster.',
+        url: v.pageURL,
+        url_origen: v.pageURL,
+        embed_url: `https://xhamster.com/embed/${videoId}`,
+        image_url: v.thumbURL || v.imageURL || FALLBACK_IMAGES['Bóveda Oscura'],
+        category: 'Bóveda Oscura',
+        sub_category: 'Bóveda Oscura',
+        source_name: 'xHamster',
+        badge: durationSec ? formatDurationBadge(durationSec) : '⏱️ Gratis',
+        duration_sec: durationSec,
+        tags: ['xHamster', ...(query ? [query] : [])],
+        created_at: new Date().toISOString(),
+      });
+    }
+
+    // 2. HTML fallback for the top SSR-rendered cards if window.initials was absent
+    if (jsonVideos.length === 0) {
+      const chunks = html.split('thumb-list__item').slice(1);
+      for (const rawChunk of chunks) {
+        if (items.length >= maxItems) break;
+        const chunk = rawChunk.slice(0, 3000);
+        if (!chunk.includes('video-thumb--type-video')) continue;
+        if (chunk.includes('video-thumb--type-cam') || isPaidOrPromoContent(chunk)) continue;
+
+        const hrefMatch = chunk.match(/href="(https?:\/\/[^"]*xhamster\.com\/videos\/[^"]+)"/);
+        if (!hrefMatch) continue;
+        const videoUrl = hrefMatch[1];
+        if (videoUrl.includes('/creators/') || seen.has(videoUrl)) continue;
+
+        const videoId = videoUrl.match(/-([a-zA-Z0-9]+)(?:[/?#]|$)/)?.[1];
+        if (!videoId) continue;
+
+        const titleMatch =
+          chunk.match(/aria-label="([^"]+)"/) ||
+          chunk.match(/\balt="([^"]+)"/) ||
+          chunk.match(/\btitle="([^"]+)"/);
+        const rawTitle = decodeHtmlEntities(titleMatch?.[1] || '');
+        if (!rawTitle) continue;
+
+        const imgMatch =
+          chunk.match(/<img[^>]+src="(https?:\/\/[^"]+)"/) ||
+          chunk.match(/<img[^>]+data-src="(https?:\/\/[^"]+)"/);
+        const thumb = imgMatch?.[1] && !imgMatch[1].endsWith('.svg')
+          ? imgMatch[1]
+          : FALLBACK_IMAGES['Bóveda Oscura'];
+
+        const durRaw = chunk.match(/>\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*</)?.[1] || '';
+        const durationSec = parseDurationToSeconds(durRaw);
+        if (!matchesVaultDuration(durationSec, duration)) continue;
+
+        seen.add(videoUrl);
+        items.push({
+          id: `xh-${videoId}`,
+          title: rawTitle,
+          description: 'Reproducción gratuita in-app en xHamster.',
+          url: videoUrl,
+          url_origen: videoUrl,
+          embed_url: `https://xhamster.com/embed/${videoId}`,
+          image_url: thumb,
+          category: 'Bóveda Oscura',
+          sub_category: 'Bóveda Oscura',
+          source_name: 'xHamster',
+          badge: durationSec ? formatDurationBadge(durationSec) : '⏱️ Gratis',
+          duration_sec: durationSec,
+          tags: ['xHamster', ...(query ? [query] : [])],
+          created_at: new Date().toISOString(),
+        });
+      }
+    }
+  }
+  return items;
+}
+
+/** Fetches free videos from RedTube JSON API across multiple pages when duration filtering is active. */
+async function fetchRedTubeItems({ query, isGay, isTrans, isBi, isHetero, duration, maxItems = 18 }) {
+  const params = new URLSearchParams({
+    data: 'redtube.Videos.searchVideos',
+    output: 'json',
+    thumbsize: 'big',
+    ordering: 'mostviewed',
+  });
+
+  if (isGay) {
+    params.set('search', query ? `gay ${query}` : 'gay');
+  } else if (isTrans) {
+    if (query) {
+      params.set('search', `shemale ${query}`);
+    } else {
+      params.set('category', 'transgender');
+    }
+  } else if (isBi) {
+    params.set('search', query ? `bisexual ${query}` : 'bisexual');
+  } else if (query) {
+    params.set('search', query);
+  } else if (duration === 'all') {
+    params.set('period', 'weekly');
+  }
+
+  const pages = duration !== 'all' ? [1, 2, 3, 4] : [1];
+  const rawPages = await Promise.all(
+    pages.map((p) => {
+      const pParams = new URLSearchParams(params);
+      pParams.set('page', String(p));
+      return fetchViaProxy(`https://api.redtube.com/?${pParams.toString()}`)
+        .then((txt) => JSON.parse(txt)?.videos || [])
+        .catch(() => []);
+    })
+  );
+
+  const items = [];
+  const seen = new Set();
+
+  for (const wrapper of rawPages.flat()) {
+    if (items.length >= maxItems) break;
+    const v = wrapper?.video;
+    if (!v || !v.video_id || !v.url || seen.has(v.video_id)) continue;
+    seen.add(v.video_id);
+
+    const title = decodeHtmlEntities(v.title || '');
+    if (!title || isPaidOrPromoContent(title)) continue;
+    if (!isCleanOrientationMatch(title, { isGay, isTrans, isHetero })) continue;
+
+    const durationSec = parseDurationToSeconds(v.duration);
+    if (!matchesVaultDuration(durationSec, duration)) continue;
+
+    items.push({
+      id: `rt-${v.video_id}`,
+      title,
+      description: `Video gratuito de RedTube (${v.views || 0} vistas).`,
+      url: v.url,
+      url_origen: v.url,
+      embed_url: `https://embed.redtube.com/?id=${v.video_id}`,
+      image_url: v.thumb || v.default_thumb || FALLBACK_IMAGES['Bóveda Oscura'],
+      category: 'Bóveda Oscura',
+      sub_category: 'Bóveda Oscura',
+      source_name: 'RedTube',
+      badge: durationSec ? formatDurationBadge(durationSec) : '⏱️ Gratis',
+      duration_sec: durationSec,
+      tags: ['RedTube', ...(query ? [query] : [])],
+      created_at: v.publish_date || new Date().toISOString(),
+    });
+  }
+  return items;
+}
+
+/** Fetches free HD videos from Eporner API v2. */
+async function fetchEpornerItems({ query, isGay, isTrans, isBi, isHetero, duration, maxItems = 18 }) {
+  // Eporner API: gay=0 excludes gay, gay=1 includes all, gay=2 prioritizes gay/femboy/trans
+  const gayFlag = isHetero ? '0' : isGay ? '2' : '1';
+  const epQuery = isGay
+    ? [query || '', 'gay'].filter(Boolean).join(' ')
+    : isTrans
+      ? ['trans', query].filter(Boolean).join(' ')
+      : isBi
+        ? ['bisexual', query].filter(Boolean).join(' ')
+        : query || 'all';
+
+  const orderMode = duration !== 'all' ? 'top-monthly' : 'top-weekly';
+  const apiUrl = `https://www.eporner.com/api/v2/video/search/?query=${encodeURIComponent(epQuery)}&per_page=100&page=1&thumbsize=big&order=${orderMode}&gay=${gayFlag}&format=json`;
+  const rawText = await fetchViaProxy(apiUrl);
+  const parsed = JSON.parse(rawText);
+  const videos = parsed?.videos || [];
+
+  const items = [];
+  for (const v of videos) {
+    if (items.length >= maxItems) break;
+    if (!v?.id || !v?.url) continue;
+    const title = decodeHtmlEntities(v.title || '');
+    if (!title || isPaidOrPromoContent(title)) continue;
+    if (!isCleanOrientationMatch(title, { isGay, isTrans, isHetero })) continue;
+
+    const durationSec = Number(v.length_sec) || parseDurationToSeconds(v.length_min);
+    if (!matchesVaultDuration(durationSec, duration)) continue;
+
+    items.push({
+      id: `ep-${v.id}`,
+      title,
+      description: `Stream HD gratuito desde Eporner (${v.length_min || ''}).`,
+      url: v.url,
+      url_origen: v.url,
+      embed_url: v.embed || `https://www.eporner.com/embed/${v.id}/`,
+      image_url: v.default_thumb?.src || FALLBACK_IMAGES['Bóveda Oscura'],
+      category: 'Bóveda Oscura',
+      sub_category: 'Bóveda Oscura',
+      source_name: 'Eporner HD',
+      badge: durationSec ? formatDurationBadge(durationSec) : '⏱️ HD',
+      duration_sec: durationSec,
+      tags: ['Eporner HD', ...(query ? [query] : [])],
+      created_at: v.added || new Date().toISOString(),
+    });
+  }
+  return items;
+}
+
+/** Fetches free embeddable videos from Pornhub Webmasters JSON API. */
+async function fetchPornhubItems({ query, isGay, isTrans, isBi, isHetero, duration, maxItems = 18 }) {
+  const params = new URLSearchParams({ ordering: 'mostviewed' });
+  const periodMode = duration !== 'all' ? 'monthly' : 'weekly';
+
+  if (isGay) {
+    params.set('category', 'gay');
+    if (query) {
+      params.set('search', query);
+    } else {
+      params.set('period', periodMode);
+    }
+  } else if (isTrans) {
+    params.set('category', 'transgender');
+    if (query) params.set('search', query);
+  } else if (isBi) {
+    if (query) {
+      params.append('tags[]', 'bisexual');
+      params.set('search', query);
+    } else {
+      params.set('category', 'bisexual-male');
+    }
+  } else if (query) {
+    params.set('search', query);
+    params.set('period', periodMode);
+  } else {
+    params.set('period', periodMode);
+  }
+
+  const pages = duration !== 'all' ? [1, 2, 3] : [1];
+  const rawPages = await Promise.all(
+    pages.map((p) => {
+      const pParams = new URLSearchParams(params);
+      pParams.set('page', String(p));
+      return fetchViaProxy(`https://www.pornhub.com/webmasters/search?${pParams.toString()}`)
+        .then((txt) => JSON.parse(txt)?.videos || [])
+        .catch(() => []);
+    })
+  );
+
+  const items = [];
+  const seen = new Set();
+
+  for (const v of rawPages.flat()) {
+    if (items.length >= maxItems) break;
+    if (!v?.video_id || !v?.url || seen.has(v.video_id)) continue;
+    seen.add(v.video_id);
+
+    const catList = (v.categories || []).map((c) => (c?.category || '').toLowerCase());
+    const tagList = (v.tags || []).map((t) => (t?.tag_name || '').toLowerCase());
+    if (catList.some((c) => /premium|paid/.test(c))) continue;
+    if (isHetero && (v.segment === 'gay' || catList.includes('gay') || catList.includes('transgender'))) continue;
+
+    const title = decodeHtmlEntities(v.title || '');
+    if (!title || isPaidOrPromoContent(title)) continue;
+    if (!isCleanOrientationMatch(`${title} ${catList.join(' ')} ${tagList.join(' ')}`, { isGay, isTrans, isHetero })) continue;
+
+    const durationSec = parseDurationToSeconds(v.duration);
+    if (!matchesVaultDuration(durationSec, duration)) continue;
+
+    const thumb = v.default_thumb || v.thumb || v.thumbs?.[0]?.src || FALLBACK_IMAGES['Bóveda Oscura'];
+    items.push({
+      id: `ph-${v.video_id}`,
+      title,
+      description: `Video gratuito de Pornhub (${v.views || 0} vistas).`,
+      url: v.url,
+      url_origen: v.url,
+      embed_url: `https://www.pornhub.com/embed/${v.video_id}`,
+      image_url: thumb,
+      category: 'Bóveda Oscura',
+      sub_category: 'Bóveda Oscura',
+      source_name: 'Pornhub',
+      badge: durationSec ? formatDurationBadge(durationSec) : '⏱️ Gratis',
+      duration_sec: durationSec,
+      tags: ['Pornhub', ...(query ? [query] : [])],
+      created_at: v.publish_date || new Date().toISOString(),
+    });
+  }
+  return items;
+}
+
+/** Fetches free videos in parallel across XVideos, xHamster, RedTube, Eporner HD, and Pornhub. */
+export async function fetchVaultFeed({
+  provider = 'all',
+  orientation = 'Todo',
+  topic = '',
   search = '',
+  searchTerm = '',
   duration = 'all' // 'all' | 'short' (<10m) | 'medium' (10-20m) | 'long' (>20m)
 } = {}) {
-  const orient = (orientation || '').toLowerCase();
-  
-  // Topic toma prioridad si está seleccionado, sino la búsqueda libre
-  let rawTerm = (topic || search || '').trim();
-  if (rawTerm.toLowerCase() === 'todos') rawTerm = '';
+  const effectiveSearch = (searchTerm || search || '').trim();
+  const norm = normalizeVaultQuery({ orientation, topic, searchTerm: effectiveSearch });
+  const targetProvider = (provider || 'all').toLowerCase();
+  const maxItems = targetProvider === 'all' ? 15 : 40;
+  const ctx = { ...norm, duration, maxItems };
 
-  const lowerRaw = rawTerm.toLowerCase();
-  const englishTopic = VAULT_TOPIC_TRANSLATIONS[lowerRaw] !== undefined
-    ? VAULT_TOPIC_TRANSLATIONS[lowerRaw]
-    : rawTerm;
-
-  const isGay = orient === 'gay' || /gay|twink|daddy|bear/i.test(englishTopic);
-  const isTrans = orient === 'trans' || /trans|shemale/i.test(englishTopic);
-  const isBi = orient === 'bi' || orient === 'bisexual';
-
-  // Término base para portales
-  const baseTerm = englishTopic;
-
-  // Query específica para XVideos y xHamster
-  const xvSub = isGay ? 'gay/' : isTrans ? 'shemale/' : '';
-  const xvQuery = baseTerm || (isGay ? 'gay' : isTrans ? 'shemale' : 'hd');
-  const xhQuery = baseTerm || (isGay ? 'gay' : isTrans ? 'shemale' : 'hd');
-
-  // Query para RedTube (API abierta de videos gratis)
-  let rtQuery = baseTerm;
-  if (isGay && !/gay/i.test(rtQuery)) rtQuery = rtQuery ? `gay ${rtQuery}` : 'gay';
-  else if (isTrans && !/trans|shemale/i.test(rtQuery)) rtQuery = rtQuery ? `shemale ${rtQuery}` : 'shemale';
-  else if (isBi && !/bi/i.test(rtQuery)) rtQuery = rtQuery ? `bisexual ${rtQuery}` : 'bisexual';
-  else if (!rtQuery) rtQuery = 'hd';
-
-  // Query para Eporner (API abierta de videos 100% gratis en UltraHD)
-  let epQuery = baseTerm;
-  if (isGay && !/gay/i.test(epQuery)) epQuery = epQuery ? `gay ${epQuery}` : 'gay';
-  else if (isTrans && !/trans|shemale/i.test(epQuery)) epQuery = epQuery ? `shemale ${epQuery}` : 'shemale';
-  else if (isBi && !/bi/i.test(epQuery)) epQuery = epQuery ? `bisexual ${epQuery}` : 'bisexual';
-  else if (!epQuery) epQuery = 'hd';
-
-  const collected = [];
-
-  // ==================== A. XVIDEOS ====================
-  if (provider === 'all' || provider === 'xvideos') {
-    try {
-      const xvSub = isGay ? 'gay/' : isTrans ? 'shemale/' : '';
-      const xvUrl = `https://www.xvideos.com/${xvSub}?k=${encodeURIComponent(xvQuery)}`;
-      const html = await fetchViaProxy(xvUrl);
-
-      const blocks = html.split('<div id="video_');
-      for (let i = 1; i < blocks.length && i <= 15; i++) {
-        const b = blocks[i];
-        const titleMatch = b.match(/<p class="title"><a href="([^"]+)" title="([^"]+)"/);
-        const imgMatch = b.match(/data-src="([^"]+)"/) || b.match(/src="([^"]+)"/);
-        const durMatch = b.match(/<span class="duration">([^<]+)<\/span>/);
-
-        if (titleMatch) {
-          collected.push({
-            id: `xv-${titleMatch[1]}`,
-            title: titleMatch[2],
-            url: `https://www.xvideos.com${titleMatch[1]}`,
-            image_url: imgMatch ? imgMatch[1] : FALLBACK_IMAGES['Bóveda Oscura'],
-            category: 'Bóveda Oscura',
-            tags: [orientation !== 'Todo' ? orientation : 'XVideos', baseTerm || 'Gratis', durMatch ? durMatch[1].trim() : 'Video'],
-            source_name: 'XVideos',
-            badge: durMatch ? `⏱️ ${durMatch[1].trim()} • Gratis` : 'Gratis HD',
-            duration_sec: durMatch ? parseDurationToSeconds(durMatch[1]) : 0,
-            created_at: new Date().toISOString(),
-          });
-        }
-      }
-    } catch (err) {
-      console.warn('Error en scraper XVideos:', err);
-    }
+  const jobs = [];
+  if (targetProvider === 'all' || targetProvider === 'xvideos') {
+    jobs.push(['XVideos', fetchXVideosItems(ctx)]);
+  }
+  if (targetProvider === 'all' || targetProvider === 'xhamster') {
+    jobs.push(['xHamster', fetchXHamsterItems(ctx)]);
+  }
+  if (targetProvider === 'all' || targetProvider === 'redtube') {
+    jobs.push(['RedTube', fetchRedTubeItems(ctx)]);
+  }
+  if (targetProvider === 'all' || targetProvider === 'eporner') {
+    jobs.push(['Eporner HD', fetchEpornerItems(ctx)]);
+  }
+  if (targetProvider === 'all' || targetProvider === 'pornhub') {
+    jobs.push(['Pornhub', fetchPornhubItems(ctx)]);
   }
 
-  // ==================== B. XHAMSTER ====================
-  if (provider === 'all' || provider === 'xhamster') {
-    try {
-      const xhUrl = isGay 
-        ? `https://xhamster.com/gay/search/${encodeURIComponent(xhQuery)}` 
-        : `https://xhamster.com/search/${encodeURIComponent(xhQuery)}`;
-      const html = await fetchViaProxy(xhUrl);
+  const settled = await Promise.allSettled(jobs.map(([, promise]) => promise));
+  const buckets = [];
 
-      // Usamos regex robusto para extraer items completos con enlace, imagen CDN y duración real
-      const regex = /<a[^>]+href="([^"]*\/videos\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
-      let match;
-      let count = 0;
-      const seenUrls = new Set();
+  settled.forEach((result, idx) => {
+    const [name] = jobs[idx];
+    if (result.status === 'fulfilled' && Array.isArray(result.value) && result.value.length > 0) {
+      buckets.push(result.value);
+    } else if (result.status === 'rejected') {
+      console.warn(`[Sentinel Vault] Fallo en ${name}:`, result.reason?.message || result.reason);
+    }
+  });
 
-      while ((match = regex.exec(html)) && count < 15) {
-        const content = match[2];
-        if (content.includes('<img') || content.includes('thumb-preview-img')) {
-          const rawUrl = match[1];
-          const fullUrl = rawUrl.startsWith('http') ? rawUrl : `https://xhamster.com${rawUrl}`;
-          if (seenUrls.has(fullUrl)) continue;
-          seenUrls.add(fullUrl);
+  if (buckets.length === 0) return [];
+  if (targetProvider !== 'all') return buckets[0] || [];
 
-          const titleMatch = content.match(/alt="([^"]+)"/) || match[0].match(/aria-label="([^"]+)"/) || content.match(/title="([^"]+)"/);
-          const imgMatch = content.match(/src="([^"]+)"/) || content.match(/srcset="([^"]+)"/);
-          const durMatch = content.match(/([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)/);
-
-          if (titleMatch) {
-            collected.push({
-              id: `xh-${fullUrl}`,
-              title: titleMatch[1].replace(/&amp;/g, '&'),
-              url: fullUrl,
-              image_url: imgMatch ? imgMatch[1] : FALLBACK_IMAGES['Bóveda Oscura'],
-              category: 'Bóveda Oscura',
-              tags: [orientation !== 'Todo' ? orientation : 'xHamster', baseTerm || 'Gratis', durMatch ? `⏱️ ${durMatch[1]}` : 'Gratis'],
-              source_name: 'xHamster',
-              badge: durMatch ? `⏱️ ${durMatch[1]} • Gratis` : 'Gratis HD',
-              duration_sec: durMatch ? parseDurationToSeconds(durMatch[1]) : 0,
-              created_at: new Date().toISOString(),
-            });
-            count++;
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('Error en scraper xHamster:', err);
+  // Interleave round-robin across all working portals
+  const combined = [];
+  const longest = Math.max(...buckets.map((b) => b.length));
+  for (let i = 0; i < longest; i++) {
+    for (const bucket of buckets) {
+      if (bucket[i]) combined.push(bucket[i]);
     }
   }
-
-  // ==================== C. REDTUBE (100% Gratis con API oficial) ====================
-  if (provider === 'all' || provider === 'redtube') {
-    try {
-      const redTubeApi = `https://api.redtube.com/?data=redtube.Videos.searchVideos&output=json&search=${encodeURIComponent(rtQuery)}&thumbsize=big`;
-      const jsonText = await fetchViaProxy(redTubeApi);
-      const data = JSON.parse(jsonText);
-
-      if (data.videos && Array.isArray(data.videos)) {
-        data.videos.slice(0, 15).forEach((item) => {
-          const v = item.video;
-          const rawTags = (v.tags || []).map(t => t.tag_name).slice(0, 2);
-          collected.push({
-            id: `rt-${v.video_id}`,
-            title: v.title,
-            url: v.url,
-            image_url: v.default_thumb || v.thumb || FALLBACK_IMAGES['Bóveda Oscura'],
-            category: 'Bóveda Oscura',
-            tags: [orientation !== 'Todo' ? orientation : 'RedTube', ...rawTags],
-            source_name: 'RedTube',
-            badge: v.duration ? `⏱️ ${v.duration} • 100% Gratis` : '⚡ 100% Gratis',
-            duration_sec: v.duration ? parseDurationToSeconds(v.duration) : 0,
-            created_at: v.publish_date || new Date().toISOString(),
-          });
-        });
-      }
-    } catch (rtErr) {
-      console.warn('Fallo al obtener RedTube API:', rtErr);
-    }
-  }
-
-  // ==================== D. EPORNER (100% Gratis en 4K/HD con API oficial) ====================
-  if (provider === 'all' || provider === 'eporner') {
-    try {
-      let lengthParam = '';
-      if (duration === 'short') lengthParam = '&length_max=10';
-      else if (duration === 'medium') lengthParam = '&length_min=10&length_max=20';
-      else if (duration === 'long') lengthParam = '&length_min=20';
-
-      const gayParam = isGay ? '&gay=1' : orient === 'hetero' ? '&gay=0' : '&gay=2';
-      const epornerApi = `https://www.eporner.com/api/v2/video/search/?query=${encodeURIComponent(epQuery)}${gayParam}${lengthParam}&per_page=15`;
-      const jsonText = await fetchViaProxy(epornerApi);
-      const data = JSON.parse(jsonText);
-
-      if (data.videos && Array.isArray(data.videos)) {
-        data.videos.forEach((v) => {
-          const rawKeywords = (v.keywords || '').split(',').map(k => k.trim()).filter(Boolean).slice(0, 2);
-          const thumb = v.default_thumb?.src || (v.thumbs && v.thumbs[0]?.src) || FALLBACK_IMAGES['Bóveda Oscura'];
-
-          collected.push({
-            id: `ep-${v.id}`,
-            title: v.title,
-            url: v.url,
-            embed_url: v.embed,
-            image_url: thumb,
-            category: 'Bóveda Oscura',
-            tags: [orientation !== 'Todo' ? orientation : 'Eporner', ...rawKeywords],
-            source_name: 'Eporner HD',
-            badge: v.length_min ? `⏱️ ${v.length_min} • 💎 Gratis HD` : '💎 100% Gratis HD',
-            duration_sec: v.length_sec || (v.length_min ? parseDurationToSeconds(v.length_min) : 0),
-            created_at: v.added || new Date().toISOString(),
-          });
-        });
-      }
-    } catch (epErr) {
-      console.warn('Fallo al obtener Eporner API:', epErr);
-    }
-  }
-
-  // ==================== E. PORNHUB (Solo cuando no hay búsqueda de tópico específico) ====================
-  if ((provider === 'all' && !rawTerm) || provider === 'pornhub') {
-    try {
-      let phUrl = isGay 
-        ? 'https://www.pornhub.com/rss?category=gay' 
-        : 'https://www.pornhub.com/rss';
-
-      const rawXml = await fetchViaProxy(phUrl);
-      if (typeof window !== 'undefined' && rawXml && rawXml.includes('<item>')) {
-        const parser = new window.DOMParser();
-        const xmlDoc = parser.parseFromString(rawXml, "text/xml");
-        const items = xmlDoc.querySelectorAll('item');
-
-        Array.from(items).slice(0, 10).forEach((item, index) => {
-          const title = item.querySelector('title')?.textContent || 'Video Bóveda';
-          const link = item.querySelector('link')?.textContent || item.querySelector('guid')?.textContent || '#';
-          const thumbLarge = item.querySelector('thumb_large')?.textContent;
-          const thumb = item.querySelector('thumb')?.textContent;
-          const enclosure = item.querySelector('enclosure')?.getAttribute('url');
-
-          collected.push({
-            id: item.querySelector('guid')?.textContent || `ph-${index}`,
-            title: title.trim(),
-            url: link.trim(),
-            image_url: thumbLarge || thumb || enclosure || FALLBACK_IMAGES['Bóveda Oscura'],
-            category: 'Bóveda Oscura',
-            tags: [orientation !== 'Todo' ? orientation : 'Pornhub', 'Video'],
-            source_name: 'Pornhub',
-            badge: '🔥 Destacado',
-            created_at: item.querySelector('pubDate')?.textContent || new Date().toISOString(),
-          });
-        });
-      }
-    } catch {}
-  }
-
-  if (collected.length > 0) {
-    // Filtrar por duración si se seleccionó un filtro de tiempo específico
-    if (duration !== 'all') {
-      const filteredByDur = collected.filter(item => {
-        const sec = item.duration_sec || parseDurationToSeconds(item.badge);
-        if (!sec) return true; // Mantener si la duración no está disponible
-        if (duration === 'short') return sec < 600; // < 10 min
-        if (duration === 'medium') return sec >= 600 && sec <= 1200; // 10 a 20 min
-        if (duration === 'long') return sec > 1200; // > 20 min
-        return true;
-      });
-      if (filteredByDur.length > 0) {
-        collected.length = 0;
-        collected.push(...filteredByDur);
-      }
-    }
-
-    // Si se seleccionó "Todas las páginas", intercalar priorizando videos 100% gratis con reproductor garantizado
-    if (provider === 'all') {
-      const epornerList = collected.filter(i => i.source_name.includes('Eporner'));
-      const redtubeList = collected.filter(i => i.source_name.includes('RedTube'));
-      const xvideosList = collected.filter(i => i.source_name.includes('XVideos'));
-      const xhamsterList = collected.filter(i => i.source_name.includes('xHamster'));
-      const others = collected.filter(i => 
-        !i.source_name.includes('Eporner') && 
-        !i.source_name.includes('RedTube') && 
-        !i.source_name.includes('XVideos') && 
-        !i.source_name.includes('xHamster')
-      );
-
-      const interleaved = [];
-      const maxLen = Math.max(epornerList.length, redtubeList.length, xvideosList.length, xhamsterList.length);
-      for (let i = 0; i < maxLen; i++) {
-        if (epornerList[i]) interleaved.push(epornerList[i]);
-        if (redtubeList[i]) interleaved.push(redtubeList[i]);
-        if (xvideosList[i]) interleaved.push(xvideosList[i]);
-        if (xhamsterList[i]) interleaved.push(xhamsterList[i]);
-      }
-      return [...interleaved, ...others];
-    }
-    return collected;
-  }
-
-  return [{
-    id: 'vault-offline',
-    title: `No se encontraron videos para "${baseTerm || orientation || 'Bóveda'}"`,
-    url: '#',
-    image_url: FALLBACK_IMAGES['Bóveda Oscura'],
-    category: 'Bóveda Oscura',
-    tags: ['Bóveda', 'Reintentar'],
-    source_name: 'Sentinel Vault',
-    created_at: new Date().toISOString(),
-    description: 'Prueba cambiando de plataforma o buscando un tópico diferente.'
-  }];
+  return combined;
 }
 
 /**

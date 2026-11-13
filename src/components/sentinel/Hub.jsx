@@ -3,7 +3,7 @@ import { FeedCard } from './FeedCard';
 import { VaultPreferencesModal } from './VaultPreferencesModal';
 import { ReaderModal } from './ReaderModal';
 import { VideoPlayerModal } from './VideoPlayerModal';
-import { fetchLiveFeedByCategory, fetchPastry } from '@/lib/sentinel/liveFetcher';
+import { fetchLiveFeedByCategory, fetchPastry, parseDurationToSeconds } from '@/lib/sentinel/liveFetcher';
 import { 
   getSavedItems, 
   saveItemToSupabase, 
@@ -445,11 +445,12 @@ export function Hub({
         setLoading(false);
       } else if (isVault) {
         const activeTopic = vaultActiveTopic === 'Todos' ? '' : vaultActiveTopic;
+        const effectiveSearch = (vaultAppliedSearch || '').trim();
         const items = await fetchLiveFeedByCategory('Bóveda Oscura', {
           provider: vaultProvider,
           orientation: vaultPreferences.orientation,
           topic: activeTopic,
-          searchTerm: vaultAppliedSearch,
+          searchTerm: effectiveSearch,
           duration: vaultDuration,
         });
         setLiveData(items);
@@ -486,8 +487,20 @@ export function Hub({
   ]);
 
   useEffect(() => {
+    if (isVault) {
+      const q = (searchQuery || '').trim();
+      const applied = (vaultAppliedSearch || '').trim();
+      if (q !== applied) {
+        const timer = setTimeout(() => {
+          setVaultCustomSearch(q);
+          setVaultAppliedSearch(q);
+          setVaultActiveTopic(q ? '' : 'Todos');
+        }, 450);
+        return () => clearTimeout(timer);
+      }
+    }
     loadActiveChannel();
-  }, [loadActiveChannel, activeCategory, refreshTrigger]);
+  }, [loadActiveChannel, activeCategory, refreshTrigger, isVault, searchQuery, vaultAppliedSearch]);
 
   // Manejo de '❤️ Me gusta'
   const handleToggleSave = async (item) => {
@@ -568,6 +581,27 @@ export function Hub({
     if (isAll && savedCategoryFilter !== 'Todas') {
       const cat = item.category || '';
       if (!cat.toLowerCase().includes(savedCategoryFilter.toLowerCase())) return false;
+    }
+
+    if (isVault) {
+      // En Bóveda Oscura, las búsquedas por temática y palabras clave se ejecutan directamente en los motores de video.
+      // Aplicamos filtros locales estrictos de Duración y Proveedor para respuesta instantánea y garantizada:
+      if (vaultDuration !== 'all') {
+        const sec = item.duration_sec || parseDurationToSeconds(item.badge);
+        if (!sec) return false;
+        if (vaultDuration === 'short' && sec >= 600) return false;
+        if (vaultDuration === 'medium' && (sec < 600 || sec > 1200)) return false;
+        if (vaultDuration === 'long' && sec <= 1200) return false;
+      }
+      if (vaultProvider !== 'all') {
+        const src = (item.source_name || '').toLowerCase();
+        if (vaultProvider === 'xvideos' && !src.includes('xvideos')) return false;
+        if (vaultProvider === 'xhamster' && !src.includes('xhamster')) return false;
+        if (vaultProvider === 'redtube' && !src.includes('redtube')) return false;
+        if (vaultProvider === 'eporner' && !src.includes('eporner')) return false;
+        if (vaultProvider === 'pornhub' && !src.includes('pornhub')) return false;
+      }
+      return true;
     }
 
     if (!searchTerm) return true;
@@ -1265,7 +1299,7 @@ export function Hub({
               <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 block">
                 Orientación:
               </span>
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-950/60 border border-white/5">
+              <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-zinc-950/60 border border-white/5">
                 {['Todo', 'Hetero', 'Gay', 'Bi', 'Trans'].map((opt) => (
                   <button
                     key={opt}
@@ -1295,7 +1329,7 @@ export function Hub({
                 <Clock className="w-3 h-3 text-rose-400" />
                 Duración:
               </span>
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-950/60 border border-white/5">
+              <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-zinc-950/60 border border-white/5">
                 {[
                   { id: 'all', label: 'Cualquiera' },
                   { id: 'short', label: '⏱️ <10m' },
@@ -1365,6 +1399,7 @@ export function Hub({
                     setVaultActiveTopic(topic);
                     setVaultCustomSearch('');
                     setVaultAppliedSearch('');
+                    if (setSearchQuery) setSearchQuery('');
                   }}
                   className={`px-2.5 py-1 rounded-lg text-xs transition-all border ${
                     vaultActiveTopic === topic 
@@ -1382,9 +1417,11 @@ export function Hub({
           <form 
             onSubmit={(e) => {
               e.preventDefault();
-              if (vaultCustomSearch.trim()) {
+              const term = vaultCustomSearch.trim();
+              if (term) {
                 setVaultActiveTopic('');
-                setVaultAppliedSearch(vaultCustomSearch.trim());
+                setVaultAppliedSearch(term);
+                if (setSearchQuery) setSearchQuery(term);
               }
             }}
             className="flex items-center gap-2 pt-1"
@@ -1395,7 +1432,7 @@ export function Hub({
                 type="text"
                 value={vaultCustomSearch}
                 onChange={(e) => setVaultCustomSearch(e.target.value)}
-                placeholder="Buscar actriz o categoría en XVideos, xHamster, RedTube y Eporner..."
+                placeholder="Buscar actriz o categoría en XVideos, xHamster, RedTube, Eporner y Pornhub..."
                 className="w-full bg-zinc-950/80 border border-rose-500/25 rounded-xl pl-10 pr-4 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-rose-400"
               />
             </div>
@@ -1411,6 +1448,7 @@ export function Hub({
                 onClick={() => {
                   setVaultCustomSearch('');
                   setVaultAppliedSearch('');
+                  if (setSearchQuery) setSearchQuery('');
                   setVaultActiveTopic('Todos');
                 }}
                 className="px-3 py-2 rounded-xl bg-zinc-800 text-zinc-400 hover:text-white text-xs border border-white/10 transition-colors"
@@ -1539,7 +1577,11 @@ export function Hub({
           if (newPrefs.provider) setVaultProvider(newPrefs.provider);
         }}
         onDisableVault={() => {
-          if (onToggleVaultEnabled) onToggleVaultEnabled(false);
+          if (onToggleVaultEnabled) {
+            onToggleVaultEnabled(false);
+          } else if (onLockVault) {
+            onLockVault();
+          }
           onSelectCategory('Noticias');
         }}
         currentPreferences={vaultPreferences}

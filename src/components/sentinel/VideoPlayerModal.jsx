@@ -102,9 +102,9 @@ export function VideoPlayerModal({
 
     // 5. xHamster
     if (targetUrl.includes('xhamster.com')) {
-      const match = targetUrl.match(/([a-zA-Z0-9]+)$/);
+      const match = targetUrl.match(/-([a-zA-Z0-9]+)(?:[/?#]|$)/) || targetUrl.match(/([a-zA-Z0-9]+)$/);
       if (match) {
-        setEmbedUrl(`https://xhamster.com/xembed.php?video=${match[1]}`);
+        setEmbedUrl(`https://xhamster.com/embed/${match[1]}`);
         return;
       }
     }
@@ -197,8 +197,8 @@ export function VideoPlayerModal({
               title={item.title}
               frameBorder="0"
               allowFullScreen
-              allow="autoplay; encrypted-media; picture-in-picture"
-              sandbox="allow-same-origin allow-scripts allow-popups-to-escape-sandbox allow-forms"
+              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+              sandbox="allow-same-origin allow-scripts allow-popups-to-escape-sandbox allow-forms allow-presentation"
               className="w-full h-full border-0"
               onError={() => setIframeError(true)}
             />
