@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
+import Image from 'next/image';
 import {
   Dialog,
   DialogContent,
@@ -203,10 +204,13 @@ export function ReceiptScannerDialog({ categorias, onApplyExtractedData }: Recei
             <div className="space-y-4">
               {/* Previsualización de la Imagen */}
               <div className="relative rounded-xl border bg-black/5 dark:bg-black/20 overflow-hidden max-h-56 flex items-center justify-center p-2">
-                <img
+                <Image
                   src={previewUrl}
                   alt="Vista previa del ticket"
-                  className="max-h-52 object-contain rounded-lg"
+                  width={400}
+                  height={240}
+                  unoptimized
+                  className="max-h-52 w-auto object-contain rounded-lg"
                 />
 
                 {isScanning && (

@@ -76,7 +76,7 @@ Limpiar deuda técnica actual y reducir latencia, lecturas y riesgos de deploy.
     - Sobrevive a cold starts y comparte cotizaciones frescas entre usuarios,
       bajando llamadas a Finnhub / Yahoo Finance / CoinGecko.
 
-[X ] 1.4 Paginación y Resúmenes Mensuales en Firestore (`monthlySummaries`)
+[X ] 1.4 Paginación y Resúmenes Mensuales en Firestore (`monthlySummaries`) (Completado: `monthly-summaries.ts`, paginación cursor `startAfter` + filtro por período en `/transacciones` y lectura acotada en Dashboard/`actions.ts`)
     - Evitar descargar el historial completo de `transactions` en
       `src/app/(main)/page.tsx`, `src/app/(main)/transacciones/page.tsx` y
       `src/lib/actions.ts`.
@@ -84,7 +84,7 @@ Limpiar deuda técnica actual y reducir latencia, lecturas y riesgos de deploy.
       (ingresos, gastos por categoría, pagos) y paginar movimientos con
       `limit` + `startAfter` y filtro por período.
 
-[X ] 1.5 Refactorización Modular y Limpieza de Lint (0 Warnings)
+[X ] 1.5 Refactorización Modular y Limpieza de Lint (0 Warnings) (Completado: extraídos `useSentinelPersonalization.ts`, `fire-simulator.ts`, `shared-space-onboarding.tsx`; `next/font`, `next/image` y `0` warnings ESLint)
     - Dividir los tres archivos monolíticos grandes en hooks y subcomponentes
       cohesivos: `src/components/sentinel/Hub.tsx`,
       `src/app/(main)/simulador-fire/page.tsx` y
@@ -150,7 +150,7 @@ Pasar de IA consultiva y sincronización simulada a automatización real.
       "Cargá $18.000 en Supermercado", "Creá una meta para vacaciones" o "Simulá
       si conviene cancelar esta deuda primero este mes".
 
-[ X] 3.2 Open Banking Real (Superar Simulación de `src/lib/open-banking.ts`)
+[ X] 3.2 Open Banking Real (Superar Simulación de `src/lib/open-banking.ts`) (Completado: importador multimodal PDF/comprobantes `/api/open-banking/statement-import` y monitoreo read-only BTC/ETH `/api/open-banking/crypto-watch`)
     - Importador inteligente de resúmenes bancarios y de tarjetas en PDF usando
       Gemini Multimodal con detección de duplicados y vista previa editable.
     - Canal de ingesta automática por reenvío de comprobantes o emails de alerta
@@ -158,7 +158,7 @@ Pasar de IA consultiva y sincronización simulada a automatización real.
     - Conexión real read-only con exchanges cripto y direcciones públicas de
       wallets, manteniendo credenciales API cifradas exclusivamente en servidor.
 
-[ X] 3.3 Auto-Categorización Inteligente + Bot WhatsApp/Telegram v2
+[ X] 3.3 Auto-Categorización Inteligente + Bot WhatsApp/Telegram v2 (Completado: aprendizaje histórico comercio -> categoría/billetera, verificación HMAC Meta/Telegram y soporte multimodal foto/voz en webhook)
     - Aprendizaje progresivo comercio -> `categoryId` y `walletId` basado en el
       historial real del usuario para prellenar formularios y webhook.
     - En `src/app/api/bot/webhook/route.ts`, sumar verificación nativa de firma
@@ -262,18 +262,18 @@ FASE 7: CALIDAD, SEGURIDAD EN PRODUCCIÓN Y ESCALABILIDAD SAAS
 ================================================================================
 Blindar despliegues, reglas de base de datos, monitoreo y experiencia móvil.
 
-[X ] 7.1 Tests E2E (Playwright) y Pruebas de `firestore.rules` en CI
+[X ] 7.1 Tests E2E (Playwright) y Pruebas de `firestore.rules` en CI (Completado: `e2e/critical-flows.spec.mjs`, `playwright.config.mjs`, `tests/firestore-rules.test.mjs` y `ci.yml` actualizado)
     - Sumar pruebas de flujos críticos end-to-end (login, transacción, abono y
       reversión, Sentinel BFF) y suite automatizada contra Firebase Emulator para
       verificar `firestore.rules` en `.github/workflows/ci.yml`.
 
-[ X] 7.2 Observabilidad, Headers HTTP de Seguridad y Rotación de Claves
+[ X] 7.2 Observabilidad, Headers HTTP de Seguridad y Rotación de Claves (Completado: CSP/HSTS/X-Frame/X-Content-Type en `next.config.ts`, `observability.ts` + Error Boundaries)
     - Monitoreo estructurado de errores cliente/servidor + Error Boundaries por
       módulo, headers de seguridad (`CSP`, `HSTS`, `X-Content-Type-Options`) en
       `next.config.ts` y rotación/restricción por dominio/IP de las API Keys
       expuestas o alertadas en Google AI Studio.
 
-[X ] 7.3 Hardening PWA y Experiencia Móvil
+[X ] 7.3 Hardening PWA y Experiencia Móvil (Completado: `OfflineStatusBanner` + cola local `offline-queue.ts`, SW `clarity-app-shell-v2`, manifest shortcuts/maskable y swipe móvil en Sentinel)
     - Indicador visual de estado offline y cola pendiente de sincronización,
       refinado de splash/iconos adaptativos y gestos táctiles (swipe) para
       archivar, guardar o marcar ítems rápidamente.
@@ -302,11 +302,11 @@ Ola 3 - Diferenciación Pro (2 semanas) [COMPLETADA]:
   * 4.3 Pastelería Modo Cocina (timers, voz, sustituciones) (Hecho)
   * 4.5 Motor "Para Ti" v2 + 5.2 Lista de compras + 5.3 Radar de Portafolio (Hecho)
 
-Ola 4 - Escala, Automatización y Producción (continuo):
-  * 1.4 Resúmenes mensuales + paginación Firestore
-  * 1.5 Refactorización de monolitos + 0 warnings ESLint
-  * 3.2 Open Banking real (PDF/comprobantes/exchanges) + 3.3 Bot v2
-  * 7.1 E2E + test de `firestore.rules`, 7.2 Observabilidad/CSP, 7.3 PWA móvil
+Ola 4 - Escala, Automatización y Producción (continuo) [COMPLETADA]:
+  * 1.4 Resúmenes mensuales + paginación Firestore (Hecho)
+  * 1.5 Refactorización de monolitos + 0 warnings ESLint (Hecho)
+  * 3.2 Open Banking real (PDF/comprobantes/exchanges) + 3.3 Bot v2 (Hecho)
+  * 7.1 E2E + test de `firestore.rules`, 7.2 Observabilidad/CSP, 7.3 PWA móvil (Hecho)
 
 ================================================================================
                                 FIN DEL PLAN

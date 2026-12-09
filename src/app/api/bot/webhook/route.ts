@@ -9,6 +9,13 @@ import {
   verifyFirebaseIdToken,
   verifyWebhookSecret,
 } from '@/lib/sentinel/apiAuth';
+import {
+  normalizeInboundBotPayload,
+  verifyMetaHubSignature256,
+  verifyTelegramSecretToken,
+} from '@/lib/bot-security';
+import { buildMerchantLearningIndex, suggestCategoryAndWallet } from '@/lib/auto-categorizer';
+import type { Categoria, Transaction, WalletAccount } from '@/lib/definitions';
 
 const BotParseOutputSchema = z.object({
   type: z.enum(['gasto', 'ingreso']).describe('Tipo de movimiento.'),
@@ -29,16 +36,29 @@ function getAdminDb() {
 
 export async function POST(req: NextRequest) {
   try {
+    const rawBody = await req.text();
     const providedSecret = req.headers.get('x-webhook-secret');
     const configuredSecret = process.env.BOT_WEBHOOK_SECRET;
+    const telegramHeader = req.headers.get('x-telegram-bot-api-secret-token');
+    const metaSignatureHeader = req.headers.get('x-hub-signature-256');
+
     const hasValidSecret = verifyWebhookSecret(providedSecret, configuredSecret);
+    const hasValidTelegramSig = verifyTelegramSecretToken(
+      telegramHeader,
+      process.env.TELEGRAM_WEBHOOK_SECRET
+    );
+    const hasValidMetaSig = verifyMetaHubSignature256(
+      rawBody,
+      metaSignatureHeader,
+      process.env.META_APP_SECRET
+    );
 
     let verifiedUid: string | null = null;
-    if (!hasValidSecret) {
+    if (!hasValidSecret && !hasValidTelegramSig && !hasValidMetaSig) {
       const token = extractBearerToken(req);
       if (!token) {
         return NextResponse.json(
-          { error: 'No autenticado: se requiere token Firebase Bearer o x-webhook-secret válido.' },
+          { error: 'No autenticado: se requiere token Firebase Bearer o firma de webhook válida.' },
           { status: 401 }
         );
       }
@@ -53,21 +73,26 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const body = await req.json();
-    const message = typeof body?.message === 'string' ? body.message.trim() : '';
-    const requestedUserId = typeof body?.userId === 'string' ? body.userId.trim() : '';
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawBody);
+    } catch {
+      return NextResponse.json({ error: 'Cuerpo JSON inválido.' }, { status: 400 });
+    }
 
-    if (verifiedUid && requestedUserId && requestedUserId !== verifiedUid) {
+    const inbound = normalizeInboundBotPayload(parsedJson);
+    if (verifiedUid && inbound.userId && inbound.userId !== verifiedUid) {
       return NextResponse.json(
         { error: 'No autorizado para registrar transacciones en otra cuenta.' },
         { status: 403 }
       );
     }
 
-    const userId = verifiedUid || requestedUserId;
-    if (!message || message.length > 500) {
+    const userId = verifiedUid || inbound.userId;
+    const hasMedia = Boolean(inbound.imageBase64 || inbound.audioBase64);
+    if ((!inbound.message && !hasMedia) || inbound.message.length > 500) {
       return NextResponse.json(
-        { error: 'El campo "message" es requerido (máximo 500 caracteres).' },
+        { error: 'Se requiere "message", imagen de ticket o nota de voz (máximo 500 caracteres).' },
         { status: 400 }
       );
     }
@@ -86,31 +111,40 @@ export async function POST(req: NextRequest) {
     if (!rate.allowed) {
       return NextResponse.json(
         { error: 'Límite de solicitudes del bot excedido. Intenta en unos segundos.' },
-        {
-          status: 429,
-          headers: { 'Retry-After': String(rate.retryAfterSec) },
-        }
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
       );
     }
 
-    // 1. Interpretar lenguaje natural con Gemini AI
     const prompt = `
-Eres el procesador contable de Clarity Bot para WhatsApp y Telegram.
-Tu misión es interpretar el mensaje del usuario y extraer los datos contables con precisión.
-
-Mensaje del usuario: "${message}"
-
-Reglas:
-- Si menciona "gasté", "pagué", "compré", "se debitó": tipo = gasto.
-- Si menciona "cobré", "me transfirieron", "ingresó", "sueldo": tipo = ingreso.
-- Extrae el monto como número puro (sin símbolos).
-- Detecta el comercio o concepto (ej: "Farmacia", "Coto", "Uber", "Sueldo").
-- Infiere la categoría más adecuada (Supermercado, Transporte, Salud, Ocio, Servicios, Ahorro).
+Eres el procesador contable de Clarity Bot v2 para WhatsApp y Telegram.
+Interpreta texto, fotos de tickets o notas de voz y extrae la transacción contable con precisión.
+${inbound.message ? `Mensaje del usuario: "${inbound.message}"` : 'Analiza el archivo adjunto.'}
 `;
+
+    const userContentParts: Array<{ text: string } | { media: { url: string; contentType?: string } }> = [];
+    if (inbound.imageBase64) {
+      const mime = inbound.mimeType || 'image/jpeg';
+      const dataUrl = inbound.imageBase64.startsWith('data:')
+        ? inbound.imageBase64
+        : `data:${mime};base64,${inbound.imageBase64}`;
+      userContentParts.push({ media: { url: dataUrl, contentType: mime } });
+    }
+    if (inbound.audioBase64) {
+      const mime = inbound.mimeType || 'audio/webm';
+      const dataUrl = inbound.audioBase64.startsWith('data:')
+        ? inbound.audioBase64
+        : `data:${mime};base64,${inbound.audioBase64}`;
+      userContentParts.push({ media: { url: dataUrl, contentType: mime } });
+    }
+    userContentParts.push({
+      text: inbound.message
+        ? `Extrae tipo, monto, comercio/concepto, categoría y billetera: "${inbound.message}"`
+        : 'Extrae la transacción financiera del ticket o audio adjunto.',
+    });
 
     const aiRes = await resilientGenerate({
       system: prompt,
-      messages: [{ role: 'user', content: [{ text: 'Extrae la transacción financiera de este mensaje.' }] }],
+      messages: [{ role: 'user', content: userContentParts }],
       output: { schema: BotParseOutputSchema },
     });
 
@@ -118,22 +152,58 @@ Reglas:
     if (!parsed || !parsed.amount || parsed.amount <= 0) {
       return NextResponse.json({
         success: false,
-        reply: '🤔 No pude identificar el monto o el concepto de la transacción. Intenta escribir algo como: *"Gasté $8.500 en súper con débito"*',
+        reply:
+          '🤔 No pude identificar el monto o el concepto. Prueba escribiendo: *"Gasté $8.500 en Coto con Mercado Pago"* o adjunta una foto clara del ticket.',
       });
     }
 
-    // 2. Guardar en Firestore para el usuario
     const db = getAdminDb();
-    const txData = {
+    const userRef = db.collection('users').doc(userId);
+    const [catSnap, walletSnap, recentTxSnap] = await Promise.all([
+      userRef.collection('expenseCategories').limit(60).get(),
+      userRef.collection('wallets').limit(30).get(),
+      userRef.collection('transactions').orderBy('date', 'desc').limit(120).get(),
+    ]);
+
+    const categories = catSnap.docs.map((d) => ({ ...(d.data() as Omit<Categoria, 'id'>), id: d.id }));
+    const wallets = walletSnap.docs.map((d) => ({ ...(d.data() as Omit<WalletAccount, 'id'>), id: d.id }));
+    const recentTxs = recentTxSnap.docs.map((d) => ({ ...(d.data() as Omit<Transaction, 'id'>), id: d.id }));
+
+    const description = (parsed.description || inbound.message || 'Movimiento Bot').slice(0, 140);
+    const merchantIndex = buildMerchantLearningIndex(recentTxs);
+    const learned =
+      parsed.type === 'gasto'
+        ? suggestCategoryAndWallet(description, merchantIndex, categories, wallets)
+        : null;
+
+    const fallbackCat =
+      parsed.type === 'gasto' && parsed.categorySuggestion
+        ? categories.find((c) =>
+            c.name.toLowerCase().includes(parsed.categorySuggestion!.toLowerCase())
+          )
+        : undefined;
+    const explicitWallet = parsed.paymentMethod
+      ? wallets.find((w) =>
+          w.name.toLowerCase().includes(parsed.paymentMethod!.toLowerCase())
+        )
+      : undefined;
+
+    const chosenCategoryId = learned?.categoryId || fallbackCat?.id;
+    const chosenWalletId = explicitWallet?.id || learned?.walletId;
+
+    const txData: Record<string, unknown> = {
       type: parsed.type,
       amount: parsed.amount,
-      description: parsed.description || message.slice(0, 40),
+      currency: 'ARS',
+      description,
       date: Date.now(),
       createdAt: Date.now(),
-      source: 'bot_webhook',
+      source: inbound.source === 'clarity_simulator' ? 'bot_webhook' : inbound.source,
     };
+    if (chosenCategoryId) txData.categoryId = chosenCategoryId;
+    if (chosenWalletId) txData.walletId = chosenWalletId;
 
-    await db.collection('users').doc(userId).collection('transactions').add(txData);
+    await userRef.collection('transactions').add(txData);
 
     const formattedAmount = new Intl.NumberFormat('es-AR', {
       style: 'currency',
@@ -141,30 +211,36 @@ Reglas:
       maximumFractionDigits: 0,
     }).format(parsed.amount);
 
+    const matchedCategoryName =
+      categories.find((c) => c.id === chosenCategoryId)?.name ||
+      parsed.categorySuggestion ||
+      'General';
+    const matchedWalletName =
+      wallets.find((w) => w.id === chosenWalletId)?.name || parsed.paymentMethod;
+
     const reply = `✅ *¡Movimiento registrado con éxito!*
 
 📌 *Tipo:* ${parsed.type === 'gasto' ? 'Gasto 🔴' : 'Ingreso 🟢'}
-🏷️ *Concepto:* ${parsed.description}
+🏷️ *Concepto:* ${description}
 💵 *Monto:* ${formattedAmount}
-📂 *Categoría:* ${parsed.categorySuggestion || 'General'}
-${parsed.paymentMethod ? `💳 *Método:* ${parsed.paymentMethod}\n` : ''}
-_Registrado automáticamente en tu cuenta de Clarity._`;
+📂 *Categoría:* ${matchedCategoryName}${learned?.source === 'history' ? ' *(aprendida)*' : ''}
+${matchedWalletName ? `💳 *Billetera:* ${matchedWalletName}\n` : ''}
+_Registrado automáticamente en Clarity._`;
 
     return NextResponse.json({
       success: true,
       transaction: txData,
       reply,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error en /api/bot/webhook:', error);
     return NextResponse.json(
       {
         success: false,
-        error: error?.message || 'Error al procesar el mensaje con IA.',
+        error: error instanceof Error ? error.message : 'Error al procesar el mensaje con IA.',
         reply: '⚠️ Ocurrió un inconveniente al procesar tu mensaje. Por favor intenta nuevamente.',
       },
       { status: 500 }
     );
   }
 }
-

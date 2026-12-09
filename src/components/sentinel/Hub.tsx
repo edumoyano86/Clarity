@@ -32,16 +32,10 @@ import { parseDealPriceToArs } from '@/lib/wishlist-budget';
 import {
   DEFAULT_SPEED_DIALS,
   DEFAULT_VAULT_PREFERENCES,
-  deleteSavedItemFromStorage,
   exportSavedItemsJson,
-  getSavedItems,
-  loadImplicitReadSignals,
   loadSentinelUserSettings,
-  recordImplicitReadSignal,
-  saveFollowedCreators,
   saveItemToStorage,
   saveSpeedDials,
-  saveTastePreferences,
   saveVaultPreferences,
   updateSavedItemMetadata,
 } from '@/lib/sentinel/savedItemsService';
@@ -53,19 +47,14 @@ import { parseDurationToSeconds } from '@/lib/sentinel/vaultParsers';
 import { normalizeRecipeText } from '@/lib/sentinel/pastryMatcher';
 import {
   DEFAULT_TASTE_PREFERENCES,
-  buildUserTasteProfile,
   normalizeTasteCategory,
   scoreFeedItemsByTaste,
   selectAffinityDiscoveryTerms,
-  tokenizeTasteText,
 } from '@/lib/sentinel/recommendationEngine';
 import type {
   FeedItem,
   FollowedCreator,
-  ImplicitReadSignal,
   SpeedDialItem,
-  TasteFeedbackAction,
-  TastePreferences,
   VaultDurationFilter,
   VaultOrientation,
   VaultPreferences,
@@ -74,6 +63,7 @@ import type {
 import type { LiveFeedRequestOptions } from '@/lib/sentinel/liveFetcher';
 import { FeedCard } from './FeedCard';
 import { useSentinelFeed } from './hooks/useSentinelFeed';
+import { useSentinelPersonalization } from './hooks/useSentinelPersonalization';
 import { SpeedDialDock } from './SpeedDialDock';
 import { MorningBriefing } from './MorningBriefing';
 import {
@@ -179,17 +169,10 @@ export function Hub({
 
   const [isCamouflaged, setIsCamouflaged] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
-
-  // Saved collection state
-  const [savedItems, setSavedItems] = useState<FeedItem[]>([]);
-  const [savedUrls, setSavedUrls] = useState<Set<string>>(new Set());
   const [savedCategoryFilter, setSavedCategoryFilter] = useState('Todas');
   const [savedFolderFilter, setSavedFolderFilter] = useState('Todas');
 
-  // Personalization & followed creators
-  const [followedCreators, setFollowedCreators] = useState<FollowedCreator[]>([]);
-  const [tastePreferences, setTastePreferences] = useState<TastePreferences>(DEFAULT_TASTE_PREFERENCES);
-  const [implicitSignals, setImplicitSignals] = useState<ImplicitReadSignal[]>([]);
+  // Personalization UI filters
   const [forYouEnabled, setForYouEnabled] = useState(true);
   const [visibleFeedCount, setVisibleFeedCount] = useState(12);
   const videoOpenedAtRef = useRef<number>(0);
@@ -258,100 +241,15 @@ export function Hub({
     onVaultSecurityChangeRef.current = onVaultSecurityChange;
   }, [onVaultSecurityChange]);
 
-  // Load unified Firestore user settings when UID or Firestore changes
-  useEffect(() => {
-    let active = true;
-    loadSentinelUserSettings(storageCtx)
-      .then((settings) => {
-        if (!active) return;
-        setSpeedDials(settings.speedDials);
-        setVaultPreferences(settings.vaultPreferences);
-        setLocalVaultSecurity(settings.vaultSecurity);
-        onVaultSecurityChangeRef.current?.(settings.vaultSecurity);
-        setFollowedCreators(settings.followedCreators || []);
-        setTastePreferences(settings.tastePreferences || DEFAULT_TASTE_PREFERENCES);
-        setImplicitSignals(loadImplicitReadSignals(user?.uid));
-        if (settings.vaultPreferences.provider) {
-          setVaultProvider(settings.vaultPreferences.provider);
-        }
-        if (settings.vaultPreferences.defaultDuration) {
-          setVaultDuration(settings.vaultPreferences.defaultDuration);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [storageCtx, user?.uid]);
-
-  const loadSavedCollection = useCallback(async () => {
-    try {
-      const saved = await getSavedItems(storageCtx);
-      setSavedItems(saved);
-      setSavedUrls(new Set(saved.map((i) => i.url || i.url_origen).filter(Boolean) as string[]));
-      return saved;
-    } catch (e) {
-      console.warn('Error cargando colección guardada:', e);
-      return [];
-    }
-  }, [storageCtx]);
-
-  useEffect(() => {
-    void loadSavedCollection();
-  }, [loadSavedCollection, refreshTrigger]);
-
-  const tasteProfile = useMemo(
-    () =>
-      buildUserTasteProfile(
-        savedItems,
-        followedCreators,
-        tastePreferences,
-        implicitSignals
-      ),
-    [savedItems, followedCreators, tastePreferences, implicitSignals]
-  );
-
-  const tasteProfileRef = useRef(tasteProfile);
-  useEffect(() => {
-    tasteProfileRef.current = tasteProfile;
-  }, [tasteProfile]);
-
-  const [appliedVaultAffinity, setAppliedVaultAffinity] = useState<string[]>([]);
-  const prevVaultAffinityGateRef = useRef<string>('');
-
-  useEffect(() => {
-    if (!isVault || !forYouEnabled || vaultAppliedSearch.trim() || vaultActiveTopic !== 'Todos') {
-      if (appliedVaultAffinity.length > 0) setAppliedVaultAffinity([]);
-      prevVaultAffinityGateRef.current = '';
-      return;
-    }
-
-    const terms = selectAffinityDiscoveryTerms(
-      tasteProfile,
-      'Bóveda Oscura',
-      2,
-      vaultPreferences.orientation
-    );
-    const gateKey = `${forYouEnabled}:${vaultPreferences.orientation || 'Todo'}:${refreshTrigger || 0}:${terms.length > 0 ? 'ready' : 'empty'}`;
-    // Update on first Vault entry, on explicit refresh/toggle, or once initial saved items hydrate
-    if (prevVaultAffinityGateRef.current !== gateKey) {
-      prevVaultAffinityGateRef.current = gateKey;
-      setAppliedVaultAffinity(terms);
-    }
-  }, [
-    appliedVaultAffinity.length,
-    forYouEnabled,
-    isVault,
-    refreshTrigger,
-    tasteProfile,
-    vaultActiveTopic,
-    vaultAppliedSearch,
-    vaultPreferences.orientation,
-  ]);
+  const loadSavedCollectionRef = useRef<() => Promise<FeedItem[]>>(async () => []);
+  const stableLoadSavedCollection = useCallback(() => loadSavedCollectionRef.current(), []);
 
   useEffect(() => {
     setVisibleFeedCount(12);
   }, [activeCategory, newsCountry, newsTopic, sportsDiscipline, pastrySearchTerm, searchQuery]);
+
+  const [appliedVaultAffinity, setAppliedVaultAffinity] = useState<string[]>([]);
+  const prevVaultAffinityGateRef = useRef<string>('');
 
   const requestOptions: LiveFeedRequestOptions = useMemo(() => {
     if (isPastryLab) {
@@ -422,9 +320,97 @@ export function Hub({
     isAll,
     isVault,
     vaultUnlockedAndVerified: isAdultVerified && !isVaultLocked,
-    loadSavedCollection,
+    loadSavedCollection: stableLoadSavedCollection,
     requestOptions,
   });
+
+  const {
+    savedItems,
+    setSavedItems,
+    savedUrls,
+    setSavedUrls,
+    followedCreators,
+    setFollowedCreators,
+    tastePreferences,
+    setTastePreferences,
+    tasteProfile,
+    loadSavedCollection,
+    handleToggleSave,
+    followedSourceIds,
+    handleToggleFollowSource,
+    handleUnfollowCreatorById,
+    handleSaveBakingNotes,
+    handleReadingSignal,
+    handleTasteFeedback,
+    handleMuteSource,
+    handleUnmuteSource,
+  } = useSentinelPersonalization({
+    storageCtx,
+    uid: user?.uid,
+    activeCategory,
+    isAll,
+    refreshTrigger,
+    setLiveData,
+    showToast,
+  });
+
+  useEffect(() => {
+    loadSavedCollectionRef.current = loadSavedCollection;
+  }, [loadSavedCollection]);
+
+  // Load unified Firestore user settings when UID or Firestore changes
+  useEffect(() => {
+    let active = true;
+    loadSentinelUserSettings(storageCtx)
+      .then((settings) => {
+        if (!active) return;
+        setSpeedDials(settings.speedDials);
+        setVaultPreferences(settings.vaultPreferences);
+        setLocalVaultSecurity(settings.vaultSecurity);
+        onVaultSecurityChangeRef.current?.(settings.vaultSecurity);
+        setFollowedCreators(settings.followedCreators || []);
+        setTastePreferences(settings.tastePreferences || DEFAULT_TASTE_PREFERENCES);
+        if (settings.vaultPreferences.provider) {
+          setVaultProvider(settings.vaultPreferences.provider);
+        }
+        if (settings.vaultPreferences.defaultDuration) {
+          setVaultDuration(settings.vaultPreferences.defaultDuration);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [setFollowedCreators, setTastePreferences, storageCtx]);
+
+  useEffect(() => {
+    if (!isVault || !forYouEnabled || vaultAppliedSearch.trim() || vaultActiveTopic !== 'Todos') {
+      if (appliedVaultAffinity.length > 0) setAppliedVaultAffinity([]);
+      prevVaultAffinityGateRef.current = '';
+      return;
+    }
+
+    const terms = selectAffinityDiscoveryTerms(
+      tasteProfile,
+      'Bóveda Oscura',
+      2,
+      vaultPreferences.orientation
+    );
+    const gateKey = `${forYouEnabled}:${vaultPreferences.orientation || 'Todo'}:${refreshTrigger || 0}:${terms.length > 0 ? 'ready' : 'empty'}`;
+    if (prevVaultAffinityGateRef.current !== gateKey) {
+      prevVaultAffinityGateRef.current = gateKey;
+      setAppliedVaultAffinity(terms);
+    }
+  }, [
+    appliedVaultAffinity.length,
+    forYouEnabled,
+    isVault,
+    refreshTrigger,
+    tasteProfile,
+    vaultActiveTopic,
+    vaultAppliedSearch,
+    vaultPreferences.orientation,
+  ]);
 
   // Panic handler
   const handleTriggerPanic = useCallback(() => {
@@ -638,36 +624,7 @@ export function Hub({
     void saveVaultPreferences(updated, storageCtx);
   };
 
-  // Save / Delete favorite
-  const handleToggleSave = async (item: FeedItem) => {
-    const itemUrl = item.url || item.url_origen;
-    if (!itemUrl) return;
-
-    const isAlreadySaved = savedUrls.has(itemUrl);
-
-    if (isAlreadySaved) {
-      await deleteSavedItemFromStorage(itemUrl, storageCtx);
-      setSavedUrls((prev) => {
-        const next = new Set(prev);
-        next.delete(itemUrl);
-        return next;
-      });
-      setSavedItems((prev) => prev.filter((i) => (i.url || i.url_origen) !== itemUrl));
-      if (isAll) {
-        setLiveData((prev) => prev.filter((i) => (i.url || i.url_origen) !== itemUrl));
-      }
-      showToast('Eliminado de tu colección', 3000);
-    } else {
-      const savedRecord = await saveItemToStorage(item, storageCtx);
-      setSavedUrls((prev) => new Set([...prev, itemUrl]));
-      setSavedItems((prev) => [savedRecord, ...prev]);
-      if (isAll) {
-        setLiveData((prev) => [savedRecord, ...prev]);
-      }
-      showToast('❤️ ¡Guardado en tu Colección!', 3000);
-    }
-  };
-
+  // Note editor handlers
   const handleOpenNoteEditor = (item: FeedItem) => {
     setEditingNoteItem(item);
     setNoteTextInput(item.notes || '');
@@ -706,40 +663,6 @@ export function Hub({
     showToast('📝 Nota y carpeta guardadas');
   };
 
-  const followedSourceIds = useMemo(
-    () => new Set(followedCreators.map((c) => c.id)),
-    [followedCreators]
-  );
-
-  const handleToggleFollowSource = async (item: FeedItem) => {
-    const sourceName = (item.source_name || '').trim();
-    if (!sourceName) return;
-
-    const bucketCat = normalizeTasteCategory(item.category);
-    const id = `${bucketCat}:${sourceName.toLowerCase()}`;
-    const alreadyFollowing = followedSourceIds.has(id);
-
-    let next: FollowedCreator[];
-    if (alreadyFollowing) {
-      next = followedCreators.filter((c) => c.id !== id);
-      showToast(`Dejaste de seguir a ${sourceName}`, 2200);
-    } else {
-      const creator: FollowedCreator = {
-        id,
-        name: sourceName,
-        category: item.category || activeCategory,
-        queryTerm: sourceName,
-        url: item.url || item.url_origen,
-        created_at: new Date().toISOString(),
-      };
-      next = [creator, ...followedCreators.filter((c) => c.id !== id)].slice(0, 100);
-      showToast(`✅ Siguiendo canal "${sourceName}"`);
-    }
-
-    setFollowedCreators(next);
-    await saveFollowedCreators(next, storageCtx);
-  };
-
   const handleSelectFollowedCreator = (creator: FollowedCreator) => {
     const targetBucket = normalizeTasteCategory(creator.category);
     if (targetBucket === 'vault') {
@@ -759,13 +682,6 @@ export function Hub({
       }
       setSearchQuery(creator.queryTerm);
     }
-  };
-
-  const handleUnfollowCreatorById = async (creatorId: string) => {
-    const next = followedCreators.filter((c) => c.id !== creatorId);
-    setFollowedCreators(next);
-    await saveFollowedCreators(next, storageCtx);
-    showToast('Canal eliminado de seguidos', 2000);
   };
 
   const handleSendDealToWishlist = async (item: FeedItem) => {
@@ -793,96 +709,6 @@ export function Hub({
       console.error('Error enviando oferta a Deseos:', err);
       showToast('No se pudo agregar a la Lista de Deseos', 2500);
     }
-  };
-
-  const handleSaveBakingNotes = async (item: FeedItem, formattedNotes: string) => {
-    const url = item.url || item.url_origen;
-    if (!url) return;
-    if (!savedUrls.has(url)) {
-      const savedRecord = await saveItemToStorage({ ...item, notes: formattedNotes }, storageCtx);
-      setSavedUrls((prev) => new Set([...prev, url]));
-      setSavedItems((prev) => [savedRecord, ...prev]);
-    } else {
-      await updateSavedItemMetadata(url, { notes: formattedNotes }, storageCtx);
-      setSavedItems((prev) =>
-        prev.map((i) => ((i.url || i.url_origen) === url ? { ...i, notes: formattedNotes } : i))
-      );
-    }
-  };
-
-  const handleReadingSignal = useCallback(
-    (item: FeedItem, dwellMs: number) => {
-      if (dwellMs < 8000) return;
-      const keywords = tokenizeTasteText(item.title).slice(0, 5);
-      const next = recordImplicitReadSignal(
-        {
-          category: item.category || 'Noticias',
-          sourceName: item.source_name,
-          keywords,
-          dwellMs,
-          createdAt: Date.now(),
-        },
-        user?.uid
-      );
-      setImplicitSignals(next);
-    },
-    [user?.uid]
-  );
-
-  const handleTasteFeedback = async (item: FeedItem, action: TasteFeedbackAction) => {
-    const keywords = Array.from(
-      new Set([
-        ...tokenizeTasteText(item.title),
-        ...(item.tags || []).flatMap((t) => tokenizeTasteText(t)),
-      ])
-    ).slice(0, 6);
-
-    const entry = {
-      id: `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      action,
-      category: item.category || activeCategory,
-      sourceName: item.source_name,
-      keywords,
-      createdAt: Date.now(),
-    };
-
-    const nextPrefs: TastePreferences = {
-      ...tastePreferences,
-      feedback: [entry, ...(tastePreferences.feedback || [])].slice(0, 80),
-    };
-    setTastePreferences(nextPrefs);
-    await saveTastePreferences(nextPrefs, storageCtx);
-    showToast(
-      action === 'more'
-        ? `👍 Priorizaremos más contenido similar en "Para Ti"`
-        : `👎 Mostraremos menos publicaciones como esta en "Para Ti"`,
-      2500
-    );
-  };
-
-  const handleMuteSource = async (item: FeedItem) => {
-    const src = (item.source_name || '').trim();
-    if (!src) return;
-    if ((tastePreferences.mutedSources || []).some((s) => s.toLowerCase() === src.toLowerCase())) {
-      return;
-    }
-    const nextPrefs: TastePreferences = {
-      ...tastePreferences,
-      mutedSources: [src, ...(tastePreferences.mutedSources || [])].slice(0, 60),
-    };
-    setTastePreferences(nextPrefs);
-    await saveTastePreferences(nextPrefs, storageCtx);
-    showToast(`🔇 Fuente "${src}" silenciada`, 2400);
-  };
-
-  const handleUnmuteSource = async (sourceName: string) => {
-    const nextPrefs: TastePreferences = {
-      ...tastePreferences,
-      mutedSources: (tastePreferences.mutedSources || []).filter((s) => s !== sourceName),
-    };
-    setTastePreferences(nextPrefs);
-    await saveTastePreferences(nextPrefs, storageCtx);
-    showToast(`🔊 Fuente "${sourceName}" reactivada`, 2200);
   };
 
   const handleImportUrl = async (item: FeedItem, openImmediately: boolean) => {

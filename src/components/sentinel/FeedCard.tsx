@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import {
   ExternalLink,
   Calendar,
@@ -147,6 +148,9 @@ export function FeedCard({
 }: FeedCardProps) {
   const [revealed, setRevealed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgFallback, setImgFallback] = useState<string | null>(null);
+  const [swipeHint, setSwipeHint] = useState<string | null>(null);
+  const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
 
   const displayCategory = item.sub_category || item.category || 'default';
   const styleConfig =
@@ -185,14 +189,48 @@ export function FeedCard({
     }
   };
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    const touch = e.changedTouches[0];
+    if (!start || !touch) return;
+
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 75 || Math.abs(dx) <= Math.abs(dy) * 1.6) return;
+
+    if (dx > 0 && onToggleSave) {
+      onToggleSave(item);
+      setSwipeHint(isSaved ? 'Quitado' : 'Guardado');
+      setTimeout(() => setSwipeHint(null), 1500);
+    } else if (dx < 0 && !isSaved && onTasteFeedback) {
+      onTasteFeedback(item, 'less');
+      setSwipeHint('Menos de esto');
+      setTimeout(() => setSwipeHint(null), 1500);
+    }
+  };
+
   return (
     <article
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
       className={`group rounded-3xl bg-zinc-900/60 backdrop-blur-md transition-all duration-300 hover:shadow-2xl hover:shadow-black/70 overflow-hidden flex flex-col justify-between relative h-full ${
         isFeatured
           ? 'border border-cyan-500/30 hover:border-cyan-400/60 bg-gradient-to-br from-zinc-900/90 via-zinc-900/70 to-zinc-950/90'
           : 'border border-white/5 hover:border-zinc-600/50'
       }`}
     >
+      {swipeHint && (
+        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-zinc-950/95 border border-white/20 text-[11px] font-semibold text-white shadow-lg">
+          {swipeHint}
+        </div>
+      )}
       {/* Media Header Container */}
       <div
         onClick={handleCardClick}
@@ -208,24 +246,26 @@ export function FeedCard({
         <div className={`w-full overflow-hidden relative ${aspectClass}`}>
           {!imgLoaded && <div className="absolute inset-0 bg-zinc-800/40 animate-pulse" />}
 
-          <img
-            src={imageSrc}
+          <Image
+            src={imgFallback || imageSrc}
             alt=""
-            loading="lazy"
+            fill
+            unoptimized
+            sizes="(max-width: 768px) 100vw, 50vw"
             referrerPolicy="no-referrer"
             onLoad={() => setImgLoaded(true)}
-            onError={(e) => {
+            onError={() => {
               setImgLoaded(true);
               const fallback = isRecipe
                 ? 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&w=1200&q=80'
                 : isVault
                   ? 'https://images.unsplash.com/photo-1508739773434-c26b3d09e071?auto=format&fit=crop&w=1200&q=80'
                   : 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1200&q=80';
-              if (e.currentTarget.src !== fallback) {
-                e.currentTarget.src = fallback;
+              if (imgFallback !== fallback) {
+                setImgFallback(fallback);
               }
             }}
-            className={`w-full h-full object-cover transition-all duration-500 group-hover:scale-105 ${
+            className={`object-cover transition-all duration-500 group-hover:scale-105 ${
               shouldBlur ? 'blur-2xl brightness-50 scale-110' : 'blur-0 brightness-100'
             }`}
           />

@@ -1,13 +1,31 @@
 {
   "name": "Clarity - Gestión Financiera",
   "short_name": "Clarity",
-  "description": "Control de gastos, regla 50/30/20, deudas e inversiones con Inteligencia Artificial.",
+  "description": "Control de gastos, regla 50/30/20, deudas, inversiones y Sentinel con Inteligencia Artificial.",
   "start_url": "/",
   "id": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
+  "background_color": "#09090b",
   "theme_color": "#2563eb",
   "orientation": "portrait-primary",
+  "categories": ["finance", "productivity", "news"],
+  "shortcuts": [
+    {
+      "name": "Nueva Transacción",
+      "short_name": "Transacciones",
+      "url": "/transacciones"
+    },
+    {
+      "name": "Inversiones Pro",
+      "short_name": "Inversiones",
+      "url": "/inversiones"
+    },
+    {
+      "name": "Sentinel Hub",
+      "short_name": "Sentinel",
+      "url": "/sentinel"
+    }
+  ],
   "icons": [
     {
       "src": "/favicon-32x32.png",
@@ -23,8 +41,13 @@
       "src": "/logo-icon.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/logo-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
-

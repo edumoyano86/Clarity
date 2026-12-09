@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import Image from 'next/image';
 import {
   X,
   ExternalLink,
@@ -418,10 +419,13 @@ export function ReaderModal({
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {(details?.image || item.image_url) && (
             <div className="relative w-full h-44 sm:h-56 rounded-2xl overflow-hidden bg-zinc-900 border border-white/5">
-              <img
+              <Image
                 src={details?.image || item.image_url}
                 alt={item.title}
-                className="w-full h-full object-cover"
+                fill
+                unoptimized
+                sizes="(max-width: 768px) 100vw, 768px"
+                className="object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/20 to-transparent" />
 

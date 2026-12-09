@@ -10,7 +10,7 @@ import { TransactionForm } from './transaction-form';
 import { Badge } from '../ui/badge';
 import { Icon } from '../icons';
 import { Button } from '../ui/button';
-import { Edit, Trash2 } from 'lucide-react';
+import { Edit, Loader2, Trash2 } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../ui/alert-dialog';
 import { useFirestore } from '@/firebase';
 import { deleteDoc, doc, runTransaction } from 'firebase/firestore';
@@ -20,6 +20,7 @@ import { RecurringTransactions } from './recurring-transactions';
 import { DataImportExport } from './data-import-export';
 import { ReceiptScannerDialog } from './receipt-scanner-dialog';
 import { formatNativeMoney, parseTransactionFxMeta } from '@/lib/multi-currency';
+import { TRANSACTION_PERIOD_LABELS, type TransactionPeriodFilter } from '@/lib/monthly-summaries';
 
 const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
@@ -30,9 +31,24 @@ interface TransactionsManagerProps {
     categorias: Categoria[];
     accounts: Account[];
     userId: string;
+    periodFilter?: TransactionPeriodFilter;
+    onPeriodFilterChange?: (next: TransactionPeriodFilter) => void;
+    hasMore?: boolean;
+    isLoadingMore?: boolean;
+    onLoadMore?: () => void;
 }
 
-export function TransactionsManager({ transactions, categorias, accounts, userId }: TransactionsManagerProps) {
+export function TransactionsManager({
+    transactions,
+    categorias,
+    accounts,
+    userId,
+    periodFilter = 'ultimos_3_meses',
+    onPeriodFilterChange,
+    hasMore = false,
+    isLoadingMore = false,
+    onLoadMore,
+}: TransactionsManagerProps) {
     const [isDialogOpen, setIsDialogOpen] = useState(false);
     const [isAlertOpen, setIsAlertOpen] = useState(false);
     const [selectedTransaction, setSelectedTransaction] = useState<Transaction | undefined>(undefined);
@@ -192,7 +208,28 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
             >
                 <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1.4fr)_400px] items-start">
                     <Card>
-                        <CardContent className='pt-6'>
+                        <CardContent className='pt-6 space-y-4'>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b">
+                                <div className="inline-flex flex-wrap rounded-lg border bg-muted/40 p-0.5 text-xs">
+                                    {(['mes_actual', 'ultimos_3_meses', 'ano_actual', 'todos'] as TransactionPeriodFilter[]).map((key) => (
+                                        <button
+                                            key={key}
+                                            type="button"
+                                            onClick={() => onPeriodFilterChange?.(key)}
+                                            className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                                                periodFilter === key
+                                                    ? 'bg-background text-foreground shadow-xs'
+                                                    : 'text-muted-foreground hover:text-foreground'
+                                            }`}
+                                        >
+                                            {TRANSACTION_PERIOD_LABELS[key]}
+                                        </button>
+                                    ))}
+                                </div>
+                                <Badge variant="secondary" className="text-[11px]">
+                                    {transactions.length} movimiento(s) cargado(s)
+                                </Badge>
+                            </div>
                             <Table>
                                 <TableHeader>
                                     <TableRow>
@@ -203,9 +240,30 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {transactions.map(renderRow)}
+                                    {transactions.length > 0 ? (
+                                        transactions.map(renderRow)
+                                    ) : (
+                                        <TableRow>
+                                            <TableCell colSpan={4} className="text-center text-muted-foreground h-20">
+                                                No hay movimientos en este período.
+                                            </TableCell>
+                                        </TableRow>
+                                    )}
                                 </TableBody>
                             </Table>
+                            {hasMore && onLoadMore && (
+                                <div className="flex justify-center pt-2">
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={onLoadMore}
+                                        disabled={isLoadingMore}
+                                    >
+                                        {isLoadingMore && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+                                        Cargar más movimientos
+                                    </Button>
+                                </div>
+                            )}
                         </CardContent>
                     </Card>
                     <div className="space-y-6 lg:sticky lg:top-6">
@@ -231,6 +289,7 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
                             <TransactionForm
                                 categorias={categorias}
                                 accounts={accounts}
+                                transactions={transactions}
                                 userId={userId}
                                 transaction={selectedTransaction}
                                 initialData={prefilledScanData}
@@ -242,6 +301,7 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
                              <TransactionForm
                                 categorias={categorias}
                                 accounts={accounts}
+                                transactions={transactions}
                                 userId={userId}
                                 transaction={selectedTransaction}
                                 initialData={prefilledScanData}

@@ -31,6 +31,10 @@ const RecurringAutoRunner = dynamic(
   () => import('@/components/layout/recurring-auto-runner').then((m) => m.RecurringAutoRunner),
   { ssr: false }
 );
+const OfflineStatusBanner = dynamic(
+  () => import('@/components/layout/offline-status-banner').then((m) => m.OfflineStatusBanner),
+  { ssr: false }
+);
 
 function SentinelSidebarController({ isSentinel }: { isSentinel: boolean }) {
   const { setOpen } = useSidebar();
@@ -85,6 +89,7 @@ export default function MainLayout({
                   "flex-1 overflow-auto w-full",
                   isSentinel ? "p-0 pb-0 md:pb-0 bg-zinc-950" : "p-4 sm:p-6 lg:p-8 pb-20 md:pb-8"
                 )}>
+                    <OfflineStatusBanner />
                     {children}
                 </main>
             </div>

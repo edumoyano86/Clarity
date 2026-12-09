@@ -5,10 +5,11 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
   test-and-build:
-    name: Build & Verify
+    name: Build, Rules & Verify
     runs-on: ubuntu-latest
 
     steps:
@@ -30,6 +31,9 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
+      - name: Verify Firestore Security Rules Contract
+        run: npm run test:rules
+
       - name: Run Unit & Security Tests
         run: npm test
 
@@ -40,3 +44,12 @@ jobs:
           NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'clarity-test' }}
           NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'clarity-test.firebaseapp.com' }}
 
+      - name: Run Playwright E2E Critical Flows (when Playwright installed)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+        env:
+          NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY || 'mock-key' }}
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'clarity-test' }}
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'clarity-test.firebaseapp.com' }}

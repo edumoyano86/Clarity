@@ -1,5 +1,5 @@
-const CACHE_NAME = 'clarity-app-shell-v1';
-const APP_SHELL_URLS = ['/', '/sentinel', '/manifest.webmanifest'];
+const CACHE_NAME = 'clarity-app-shell-v2';
+const APP_SHELL_URLS = ['/', '/transacciones', '/cuentas', '/inversiones', '/sentinel', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

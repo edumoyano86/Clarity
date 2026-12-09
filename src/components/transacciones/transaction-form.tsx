@@ -17,6 +17,7 @@ import { es } from 'date-fns/locale';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Categoria, Transaction, Account, CategoryClassification, NativeCurrency } from '@/lib/definitions';
 import { useUserPreferences } from '@/context/user-preferences-context';
+import { buildMerchantLearningIndex, suggestCategoryAndWallet, type AutoCategorizationSuggestion } from '@/lib/auto-categorizer';
 import {
   NATIVE_CURRENCIES,
   NATIVE_CURRENCY_LABELS,
@@ -48,6 +49,7 @@ type FormValues = z.infer<typeof TransactionSchema>;
 interface TransactionFormProps {
     categorias: Categoria[];
     accounts: Account[];
+    transactions?: Transaction[];
     userId: string;
     transaction?: Transaction;
     initialData?: Partial<FormValues> & { suggestedCategoryName?: string };
@@ -55,7 +57,7 @@ interface TransactionFormProps {
     activeTab: 'ingreso' | 'gasto';
 }
 
-export function TransactionForm({ categorias, accounts, userId, transaction, initialData, onFormSuccess, activeTab }: TransactionFormProps) {
+export function TransactionForm({ categorias, accounts, transactions = [], userId, transaction, initialData, onFormSuccess, activeTab }: TransactionFormProps) {
     const { toast } = useToast();
     const firestore = useFirestore();
     const { dollarRate } = useUserPreferences();
@@ -136,6 +138,18 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
     const selectedCurrency = watch('currency') || 'ARS';
     const watchedAmount = watch('amount');
     const watchedRate = watch('exchangeRate');
+    const watchedDescription = watch('description') || '';
+    const watchedCategoryId = watch('categoryId') || '';
+
+    const merchantIndex = React.useMemo(
+        () => buildMerchantLearningIndex(transactions),
+        [transactions]
+    );
+
+    const categorySuggestion: AutoCategorizationSuggestion | null = React.useMemo(() => {
+        if (activeTab !== 'gasto' || transaction || watchedDescription.trim().length < 3) return null;
+        return suggestCategoryAndWallet(watchedDescription, merchantIndex, displayCategories);
+    }, [activeTab, transaction, watchedDescription, merchantIndex, displayCategories]);
 
     const handleReceiptFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
@@ -614,6 +628,24 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                         )}
                     />
                     {errors.categoryId && <p className="text-sm text-destructive">{errors.categoryId.message}</p>}
+
+                    {categorySuggestion && categorySuggestion.categoryId !== watchedCategoryId && (
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-1.5 text-xs">
+                            <span className="text-muted-foreground">
+                                Sugerencia ({categorySuggestion.source === 'history' ? 'historial' : 'comercio'}):{' '}
+                                <strong className="text-foreground">{categorySuggestion.categoryName}</strong>
+                            </span>
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                className="h-6 text-[11px]"
+                                onClick={() => setValue('categoryId', categorySuggestion.categoryId, { shouldValidate: true })}
+                            >
+                                Aplicar
+                            </Button>
+                        </div>
+                    )}
 
                     {/* Formulario Inline para Crear Categoría en el momento sin salir del modal */}
                     {isCreatingCategory && (

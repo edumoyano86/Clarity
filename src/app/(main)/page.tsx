@@ -1,15 +1,16 @@
 'use client';
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SummaryCards } from "@/components/dashboard/summary-cards";
 import { ExpensesChart } from "@/components/dashboard/expenses-chart";
 import { RecentTransactions } from "@/components/dashboard/recent-transactions";
 import { SavingsSuggestions } from "@/components/dashboard/savings-suggestions";
 import { Categoria, Appointment, Transaction, Investment, Account, WishlistItem, SavingsGoal, RecurringTransaction, CreditCard, InstallmentPlan } from "@/lib/definitions";
+import { computeMonthlySummariesFromTransactions, syncMonthlySummaryDoc } from "@/lib/monthly-summaries";
 import { Button } from "@/components/ui/button";
 import { useCollection, useFirestore, useUser, useMemoFirebase } from "@/firebase";
 import { UpcomingAppointments } from "@/components/dashboard/upcoming-appointments";
 import { collection, query, where, orderBy, limit } from "firebase/firestore";
-import { subMonths, startOfMonth, endOfMonth, startOfYear, endOfYear, startOfToday } from 'date-fns';
+import { format, subMonths, startOfMonth, endOfMonth, startOfYear, endOfYear, startOfToday } from 'date-fns';
 import { PortfolioChart } from "@/components/inversiones/portfolio-chart";
 import { BalanceChart } from "@/components/dashboard/balance-chart";
 import { BudgetAlerts, type BudgetAlert } from "@/components/dashboard/budget-alerts";
@@ -42,13 +43,31 @@ export default function DashboardPage() {
   const firestore = useFirestore();
   const [periodo, setPeriodo] = useState<Periodo>('mes_actual');
   const [portfolioPeriod, setPortfolioPeriod] = useState<PortfolioPeriod>(90);
+  const syncedSummaryRef = useRef<string>('');
 
 
   const transactionsQuery = useMemoFirebase(() => {
     if (!firestore || !user) return null;
-    return collection(firestore, 'users', user.uid, 'transactions');
+    return query(
+      collection(firestore, 'users', user.uid, 'transactions'),
+      orderBy('date', 'desc'),
+      limit(600)
+    );
   }, [firestore, user]);
   const { data: transactions, isLoading: loadingTransactions } = useCollection<Transaction>(transactionsQuery);
+
+  useEffect(() => {
+    if (!firestore || !user?.uid || !transactions || transactions.length === 0) return;
+    const currentMonthKey = format(new Date(), 'yyyy-MM');
+    const currentSummary = computeMonthlySummariesFromTransactions(transactions).find(
+      (s) => s.monthKey === currentMonthKey
+    );
+    if (!currentSummary) return;
+    const sig = `${currentSummary.monthKey}:${currentSummary.txCount}:${currentSummary.totalIngresos}:${currentSummary.totalGastos}:${currentSummary.totalPagos}`;
+    if (syncedSummaryRef.current === sig) return;
+    syncedSummaryRef.current = sig;
+    syncMonthlySummaryDoc(firestore, user.uid, currentSummary).catch(() => {});
+  }, [firestore, user?.uid, transactions]);
 
   const categoriesQuery = useMemoFirebase(() => {
     if (!firestore || !user) return null;

@@ -1,22 +1,23 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
+import React, { useRef, useState } from 'react';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { useUser } from '@/firebase';
 import { fetchWithFirebaseAuth } from '@/lib/sentinel/authFetch';
 import { useToast } from '@/hooks/use-toast';
 import {
   MessageSquareCode,
   Send,
-  Sparkles,
   Bot,
   User as UserIcon,
   CheckCheck,
   Loader2,
   Copy,
+  ImagePlus,
+  Mic,
+  X,
 } from 'lucide-react';
 
 interface ChatBubble {
@@ -32,26 +33,58 @@ export function BotSimulator() {
 
   const [inputMsg, setInputMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [attachedMedia, setAttachedMedia] = useState<{
+    kind: 'image' | 'audio';
+    name: string;
+    mimeType: string;
+    base64: string;
+  } | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
   const [messages, setMessages] = useState<ChatBubble[]>([
     {
       id: '1',
       sender: 'bot',
-      text: '👋 ¡Hola! Soy el bot de Clarity. Puedes enviarme mensajes de texto como si estuvieras en WhatsApp o Telegram (ej: *"Gasté $12.500 en Farmacity con Galicia"* o *"Me entraron 80000 de freelance"*).',
+      text: '👋 ¡Hola! Soy Clarity Bot v2. Puedes enviarme mensajes de texto, fotos de tickets o notas de voz (ej: *"Gasté $12.500 en Farmacity con Galicia"* o adjuntar comprobante).',
       time: 'Ahora',
     },
   ]);
 
+  const handleAttachFile = (kind: 'image' | 'audio', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const base64 = String(ev.target?.result || '');
+      if (base64) {
+        setAttachedMedia({
+          kind,
+          name: file.name,
+          mimeType: file.type || (kind === 'image' ? 'image/jpeg' : 'audio/mpeg'),
+          base64,
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   const handleSend = async () => {
-    if (!inputMsg.trim() || !user?.uid) return;
+    if ((!inputMsg.trim() && !attachedMedia) || !user?.uid) return;
 
     const userText = inputMsg.trim();
+    const mediaLabel = attachedMedia
+      ? `${userText ? `${userText}\n` : ''}[Adjunto ${attachedMedia.kind === 'image' ? 'Foto' : 'Audio'}: ${attachedMedia.name}]`
+      : userText;
     const nowStr = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
 
     setMessages((prev) => [
       ...prev,
-      { id: Date.now().toString(), sender: 'user', text: userText, time: nowStr },
+      { id: Date.now().toString(), sender: 'user', text: mediaLabel, time: nowStr },
     ]);
+    const mediaSnapshot = attachedMedia;
     setInputMsg('');
+    setAttachedMedia(null);
     setIsLoading(true);
 
     try {
@@ -61,6 +94,12 @@ export function BotSimulator() {
         body: JSON.stringify({
           message: userText,
           userId: user.uid,
+          ...(mediaSnapshot?.kind === 'image'
+            ? { imageBase64: mediaSnapshot.base64, mimeType: mediaSnapshot.mimeType }
+            : {}),
+          ...(mediaSnapshot?.kind === 'audio'
+            ? { audioBase64: mediaSnapshot.base64, mimeType: mediaSnapshot.mimeType }
+            : {}),
         }),
       });
 
@@ -179,6 +218,24 @@ export function BotSimulator() {
           )}
         </div>
 
+        {attachedMedia && (
+          <div className="flex items-center justify-between rounded-lg border bg-muted/40 px-3 py-1.5 text-xs">
+            <span>
+              Adjunto listo ({attachedMedia.kind === 'image' ? 'Ticket' : 'Audio'}):{' '}
+              <strong>{attachedMedia.name}</strong>
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6"
+              onClick={() => setAttachedMedia(null)}
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        )}
+
         {/* Input bar */}
         <form
           onSubmit={(e) => {
@@ -187,8 +244,44 @@ export function BotSimulator() {
           }}
           className="flex items-center gap-2"
         >
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => handleAttachFile('image', e)}
+          />
+          <input
+            ref={audioInputRef}
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            onChange={(e) => handleAttachFile('audio', e)}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            title="Adjuntar foto de ticket"
+            onClick={() => imageInputRef.current?.click()}
+            disabled={isLoading}
+            className="shrink-0"
+          >
+            <ImagePlus className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            title="Adjuntar nota de voz"
+            onClick={() => audioInputRef.current?.click()}
+            disabled={isLoading}
+            className="shrink-0"
+          >
+            <Mic className="h-4 w-4" />
+          </Button>
           <Input
-            placeholder='Escribe como en WhatsApp: "Gasté $14.500 en Coto con tarjeta"...'
+            placeholder='Escribe o adjunta ticket/audio: "Gasté $14.500 en Coto"...'
             value={inputMsg}
             onChange={(e) => setInputMsg(e.target.value)}
             disabled={isLoading}
@@ -197,7 +290,7 @@ export function BotSimulator() {
           <Button
             type="submit"
             size="sm"
-            disabled={isLoading || !inputMsg.trim()}
+            disabled={isLoading || (!inputMsg.trim() && !attachedMedia)}
             className="gap-1.5 shrink-0"
           >
             <Send className="h-4 w-4" />

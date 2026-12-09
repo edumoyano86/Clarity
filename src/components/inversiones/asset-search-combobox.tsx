@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { Check, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { Input } from '../ui/input';
 import { Card } from '../ui/card';
 import { useToast } from '@/hooks/use-toast';
@@ -27,15 +27,6 @@ interface AssetSearchComboboxProps {
   disabled?: boolean;
 }
 
-function debounce<F extends (...args: any[]) => any>(func: F, waitFor: number) {
-  let timeout: ReturnType<typeof setTimeout> | null = null;
-  const debounced = (...args: Parameters<F>) => {
-    if (timeout) clearTimeout(timeout);
-    timeout = setTimeout(() => func(...args), waitFor);
-  };
-  return debounced as (...args: Parameters<F>) => void;
-}
-
 export function AssetSearchCombobox({
   assetType,
   onSelectAsset,
@@ -47,6 +38,7 @@ export function AssetSearchCombobox({
   const [isSearching, setIsSearching] = useState(false);
   const [isListVisible, setIsListVisible] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const searchAssets = useCallback(
     async (query: string) => {
@@ -89,7 +81,21 @@ export function AssetSearchCombobox({
     [assetType, toast]
   );
 
-  const debouncedSearch = useCallback(debounce(searchAssets, 500), [searchAssets]);
+  const debouncedSearch = useCallback(
+    (query: string) => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = setTimeout(() => {
+        void searchAssets(query);
+      }, 500);
+    },
+    [searchAssets]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, []);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const query = e.target.value;
