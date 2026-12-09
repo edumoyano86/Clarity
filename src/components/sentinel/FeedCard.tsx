@@ -27,9 +27,12 @@ import {
   UserPlus,
   Check,
   Folder,
+  ThumbsUp,
+  ThumbsDown,
+  VolumeX,
   type LucideIcon,
 } from 'lucide-react';
-import type { FeedItem } from '@/lib/sentinel/types';
+import type { FeedItem, TasteFeedbackAction } from '@/lib/sentinel/types';
 
 interface CategoryStyle {
   badge: string;
@@ -123,6 +126,8 @@ export interface FeedCardProps {
   onOpenVideo?: (item: FeedItem) => void;
   onEditNotes?: (item: FeedItem) => void;
   onSendToWishlist?: (item: FeedItem) => void;
+  onTasteFeedback?: (item: FeedItem, action: TasteFeedbackAction) => void;
+  onMuteSource?: (item: FeedItem) => void;
 }
 
 export function FeedCard({
@@ -137,6 +142,8 @@ export function FeedCard({
   onOpenVideo,
   onEditNotes,
   onSendToWishlist,
+  onTasteFeedback,
+  onMuteSource,
 }: FeedCardProps) {
   const [revealed, setRevealed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -450,6 +457,46 @@ export function FeedCard({
               >
                 <FileEdit className="w-3.5 h-3.5" />
               </button>
+            )}
+
+            {!isSaved && onTasteFeedback && (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTasteFeedback(item, 'more');
+                  }}
+                  className="p-1.5 rounded-lg bg-zinc-800/70 hover:bg-emerald-500/20 text-zinc-400 hover:text-emerald-300 transition-colors"
+                  title="Más como esto (Para Ti)"
+                >
+                  <ThumbsUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTasteFeedback(item, 'less');
+                  }}
+                  className="p-1.5 rounded-lg bg-zinc-800/70 hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 transition-colors"
+                  title="Menos de esto (Para Ti)"
+                >
+                  <ThumbsDown className="w-3 h-3" />
+                </button>
+                {onMuteSource && item.source_name && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMuteSource(item);
+                    }}
+                    className="p-1.5 rounded-lg bg-zinc-800/70 hover:bg-zinc-700 text-zinc-400 hover:text-zinc-200 transition-colors"
+                    title={`Silenciar fuente "${item.source_name}"`}
+                  >
+                    <VolumeX className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
             )}
 
             <button

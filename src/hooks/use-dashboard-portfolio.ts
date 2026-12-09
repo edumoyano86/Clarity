@@ -8,6 +8,7 @@ import { getStockPriceHistory } from '@/ai/flows/stock-price-history';
 import { getCryptoPrices } from '@/ai/flows/crypto-prices';
 import { getStockPrices } from '@/ai/flows/stock-prices';
 import { useUserPreferences } from '@/context/user-preferences-context';
+import { calculateTnaAccrual, isFixedIncomeAsset } from '@/lib/investments-pro';
 
 export type PortfolioPeriod = 7 | 30 | 90;
 
@@ -191,8 +192,8 @@ export function useDashboardPortfolio(
         // 1. Calculate Total Value
         let newTotalValue = 0;
         investments.forEach(inv => {
-            if (inv.assetType === 'fund') {
-                newTotalValue += inv.amount;
+            if (isFixedIncomeAsset(inv.assetType)) {
+                newTotalValue += calculateTnaAccrual(inv.amount, inv.tna, inv.purchaseDate, Date.now(), inv.maturityDate).currentValue;
             } else {
                 const priceKey = inv.assetType === 'crypto' ? inv.coinGeckoId : inv.symbol;
                 const ratio = inv.ratio || 1;
@@ -222,8 +223,8 @@ export function useDashboardPortfolio(
                     return;
                 }
 
-                if (inv.assetType === 'fund') {
-                    dailyTotal += inv.amount;
+                if (isFixedIncomeAsset(inv.assetType)) {
+                    dailyTotal += calculateTnaAccrual(inv.amount, inv.tna, inv.purchaseDate, currentDate.getTime(), inv.maturityDate).currentValue;
                     assetsWithValue++;
                     return;
                 }

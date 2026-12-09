@@ -22,6 +22,7 @@ import {
   UserCheck,
   ExternalLink,
   X,
+  VolumeX,
   type LucideIcon,
 } from 'lucide-react';
 import { addDoc, collection } from 'firebase/firestore';
@@ -34,10 +35,13 @@ import {
   deleteSavedItemFromStorage,
   exportSavedItemsJson,
   getSavedItems,
+  loadImplicitReadSignals,
   loadSentinelUserSettings,
+  recordImplicitReadSignal,
   saveFollowedCreators,
   saveItemToStorage,
   saveSpeedDials,
+  saveTastePreferences,
   saveVaultPreferences,
   updateSavedItemMetadata,
 } from '@/lib/sentinel/savedItemsService';
@@ -48,15 +52,20 @@ import {
 import { parseDurationToSeconds } from '@/lib/sentinel/vaultParsers';
 import { normalizeRecipeText } from '@/lib/sentinel/pastryMatcher';
 import {
+  DEFAULT_TASTE_PREFERENCES,
   buildUserTasteProfile,
   normalizeTasteCategory,
   scoreFeedItemsByTaste,
   selectAffinityDiscoveryTerms,
+  tokenizeTasteText,
 } from '@/lib/sentinel/recommendationEngine';
 import type {
   FeedItem,
   FollowedCreator,
+  ImplicitReadSignal,
   SpeedDialItem,
+  TasteFeedbackAction,
+  TastePreferences,
   VaultDurationFilter,
   VaultOrientation,
   VaultPreferences,
@@ -179,8 +188,11 @@ export function Hub({
 
   // Personalization & followed creators
   const [followedCreators, setFollowedCreators] = useState<FollowedCreator[]>([]);
+  const [tastePreferences, setTastePreferences] = useState<TastePreferences>(DEFAULT_TASTE_PREFERENCES);
+  const [implicitSignals, setImplicitSignals] = useState<ImplicitReadSignal[]>([]);
   const [forYouEnabled, setForYouEnabled] = useState(true);
   const [visibleFeedCount, setVisibleFeedCount] = useState(12);
+  const videoOpenedAtRef = useRef<number>(0);
 
   // Modals state
   const [readerModalOpen, setReaderModalOpen] = useState(false);
@@ -257,6 +269,8 @@ export function Hub({
         setLocalVaultSecurity(settings.vaultSecurity);
         onVaultSecurityChangeRef.current?.(settings.vaultSecurity);
         setFollowedCreators(settings.followedCreators || []);
+        setTastePreferences(settings.tastePreferences || DEFAULT_TASTE_PREFERENCES);
+        setImplicitSignals(loadImplicitReadSignals(user?.uid));
         if (settings.vaultPreferences.provider) {
           setVaultProvider(settings.vaultPreferences.provider);
         }
@@ -268,7 +282,7 @@ export function Hub({
     return () => {
       active = false;
     };
-  }, [storageCtx]);
+  }, [storageCtx, user?.uid]);
 
   const loadSavedCollection = useCallback(async () => {
     try {
@@ -287,8 +301,14 @@ export function Hub({
   }, [loadSavedCollection, refreshTrigger]);
 
   const tasteProfile = useMemo(
-    () => buildUserTasteProfile(savedItems, followedCreators),
-    [savedItems, followedCreators]
+    () =>
+      buildUserTasteProfile(
+        savedItems,
+        followedCreators,
+        tastePreferences,
+        implicitSignals
+      ),
+    [savedItems, followedCreators, tastePreferences, implicitSignals]
   );
 
   const tasteProfileRef = useRef(tasteProfile);
@@ -775,6 +795,96 @@ export function Hub({
     }
   };
 
+  const handleSaveBakingNotes = async (item: FeedItem, formattedNotes: string) => {
+    const url = item.url || item.url_origen;
+    if (!url) return;
+    if (!savedUrls.has(url)) {
+      const savedRecord = await saveItemToStorage({ ...item, notes: formattedNotes }, storageCtx);
+      setSavedUrls((prev) => new Set([...prev, url]));
+      setSavedItems((prev) => [savedRecord, ...prev]);
+    } else {
+      await updateSavedItemMetadata(url, { notes: formattedNotes }, storageCtx);
+      setSavedItems((prev) =>
+        prev.map((i) => ((i.url || i.url_origen) === url ? { ...i, notes: formattedNotes } : i))
+      );
+    }
+  };
+
+  const handleReadingSignal = useCallback(
+    (item: FeedItem, dwellMs: number) => {
+      if (dwellMs < 8000) return;
+      const keywords = tokenizeTasteText(item.title).slice(0, 5);
+      const next = recordImplicitReadSignal(
+        {
+          category: item.category || 'Noticias',
+          sourceName: item.source_name,
+          keywords,
+          dwellMs,
+          createdAt: Date.now(),
+        },
+        user?.uid
+      );
+      setImplicitSignals(next);
+    },
+    [user?.uid]
+  );
+
+  const handleTasteFeedback = async (item: FeedItem, action: TasteFeedbackAction) => {
+    const keywords = Array.from(
+      new Set([
+        ...tokenizeTasteText(item.title),
+        ...(item.tags || []).flatMap((t) => tokenizeTasteText(t)),
+      ])
+    ).slice(0, 6);
+
+    const entry = {
+      id: `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      action,
+      category: item.category || activeCategory,
+      sourceName: item.source_name,
+      keywords,
+      createdAt: Date.now(),
+    };
+
+    const nextPrefs: TastePreferences = {
+      ...tastePreferences,
+      feedback: [entry, ...(tastePreferences.feedback || [])].slice(0, 80),
+    };
+    setTastePreferences(nextPrefs);
+    await saveTastePreferences(nextPrefs, storageCtx);
+    showToast(
+      action === 'more'
+        ? `👍 Priorizaremos más contenido similar en "Para Ti"`
+        : `👎 Mostraremos menos publicaciones como esta en "Para Ti"`,
+      2500
+    );
+  };
+
+  const handleMuteSource = async (item: FeedItem) => {
+    const src = (item.source_name || '').trim();
+    if (!src) return;
+    if ((tastePreferences.mutedSources || []).some((s) => s.toLowerCase() === src.toLowerCase())) {
+      return;
+    }
+    const nextPrefs: TastePreferences = {
+      ...tastePreferences,
+      mutedSources: [src, ...(tastePreferences.mutedSources || [])].slice(0, 60),
+    };
+    setTastePreferences(nextPrefs);
+    await saveTastePreferences(nextPrefs, storageCtx);
+    showToast(`🔇 Fuente "${src}" silenciada`, 2400);
+  };
+
+  const handleUnmuteSource = async (sourceName: string) => {
+    const nextPrefs: TastePreferences = {
+      ...tastePreferences,
+      mutedSources: (tastePreferences.mutedSources || []).filter((s) => s !== sourceName),
+    };
+    setTastePreferences(nextPrefs);
+    await saveTastePreferences(nextPrefs, storageCtx);
+    showToast(`🔊 Fuente "${sourceName}" reactivada`, 2200);
+  };
+
   const handleImportUrl = async (item: FeedItem, openImmediately: boolean) => {
     const savedRecord = await saveItemToStorage(item, storageCtx);
     const itemUrl = savedRecord.url || savedRecord.url_origen || '';
@@ -879,7 +989,7 @@ export function Hub({
     });
 
     if (!isAll && forYouEnabled) {
-      return scoreFeedItemsByTaste(baseFiltered, tasteProfileRef.current, activeCategory);
+      return scoreFeedItemsByTaste(baseFiltered, tasteProfile, activeCategory);
     }
     return baseFiltered;
   }, [
@@ -893,6 +1003,7 @@ export function Hub({
     savedCategoryFilter,
     savedFolderFilter,
     searchTerm,
+    tasteProfile,
     vaultDuration,
     vaultProvider,
   ]);
@@ -1074,6 +1185,27 @@ export function Hub({
         </section>
       )}
 
+      {tastePreferences.mutedSources && tastePreferences.mutedSources.length > 0 && !isAll && (
+        <section className="px-4 py-2.5 rounded-2xl bg-zinc-900/40 border border-white/5 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <VolumeX className="w-3.5 h-3.5 text-zinc-500" />
+            Silenciadas:
+          </span>
+          {tastePreferences.mutedSources.map((src) => (
+            <button
+              key={src}
+              type="button"
+              onClick={() => void handleUnmuteSource(src)}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-zinc-950/80 border border-white/10 text-zinc-300 hover:text-emerald-300 hover:border-emerald-500/40 transition-colors"
+              title={`Reactivar ${src}`}
+            >
+              <span>{src}</span>
+              <X className="w-3 h-3" />
+            </button>
+          ))}
+        </section>
+      )}
+
       {isNews && (
         <NewsFilterBar
           newsCountry={newsCountry}
@@ -1164,13 +1296,28 @@ export function Hub({
         isOpen={readerModalOpen}
         onClose={() => setReaderModalOpen(false)}
         isSaved={modalSavedCheck(selectedReaderItem)}
+        savedNotes={
+          selectedReaderItem
+            ? savedItems.find(
+                (i) => (i.url || i.url_origen) === (selectedReaderItem.url || selectedReaderItem.url_origen)
+              )?.notes || selectedReaderItem.notes
+            : undefined
+        }
         onToggleSave={handleToggleSave}
+        onSaveBakingNotes={handleSaveBakingNotes}
+        onReadingSignal={handleReadingSignal}
       />
 
       <VideoPlayerModal
         item={selectedVideoItem}
         isOpen={videoModalOpen}
-        onClose={() => setVideoModalOpen(false)}
+        onClose={() => {
+          if (selectedVideoItem && videoOpenedAtRef.current > 0) {
+            handleReadingSignal(selectedVideoItem, Date.now() - videoOpenedAtRef.current);
+            videoOpenedAtRef.current = 0;
+          }
+          setVideoModalOpen(false);
+        }}
         isSaved={modalSavedCheck(selectedVideoItem)}
         onToggleSave={handleToggleSave}
         onTriggerPanic={handleTriggerPanic}
@@ -1347,11 +1494,14 @@ export function Hub({
                           setReaderModalOpen(true);
                         }}
                         onOpenVideo={(it) => {
+                          videoOpenedAtRef.current = Date.now();
                           setSelectedVideoItem(it);
                           setVideoModalOpen(true);
                         }}
                         onEditNotes={handleOpenNoteEditor}
                         onSendToWishlist={user?.uid ? handleSendDealToWishlist : undefined}
+                        onTasteFeedback={(it, action) => void handleTasteFeedback(it, action)}
+                        onMuteSource={(it) => void handleMuteSource(it)}
                       />
                     </div>
                   );

@@ -134,3 +134,29 @@ export interface SentinelCategoryDef {
   isSensitive?: boolean;
   count: number;
 }
+
+export type TasteFeedbackAction = 'more' | 'less';
+
+export interface TasteFeedbackEntry {
+  id: string;
+  action: TasteFeedbackAction;
+  category: string;
+  sourceName?: string;
+  keywords: string[];
+  createdAt: number;
+}
+
+export interface ImplicitReadSignal {
+  category: string;
+  sourceName?: string;
+  keywords: string[];
+  dwellMs: number;
+  createdAt: number;
+}
+
+export interface TastePreferences {
+  feedback: TasteFeedbackEntry[];
+  mutedSources: string[];
+  mutedTopics: string[];
+  updated_at?: string;
+}

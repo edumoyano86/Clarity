@@ -19,6 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { RecurringTransactions } from './recurring-transactions';
 import { DataImportExport } from './data-import-export';
 import { ReceiptScannerDialog } from './receipt-scanner-dialog';
+import { formatNativeMoney, parseTransactionFxMeta } from '@/lib/multi-currency';
 
 const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
@@ -132,6 +133,7 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
     const renderRow = (transaction: Transaction) => {
         const categoria = transaction.categoryId ? getCategory(transaction.categoryId) : null;
         const account = transaction.accountId ? getAccount(transaction.accountId) : null;
+        const fx = parseTransactionFxMeta(transaction);
         
         const description = transaction.type === 'pago' 
             ? `Pago de ${account?.name || 'cuenta'}`
@@ -145,14 +147,22 @@ export function TransactionsManager({ transactions, categorias, accounts, userId
                         <div>
                             <div>{description}</div>
                             {transaction.type === 'pago' && <div className='text-xs text-muted-foreground'>Transacción de Pago</div>}
+                            {fx.cleanNotes && <div className='text-xs text-muted-foreground'>{fx.cleanNotes}</div>}
                         </div>
                     </div>
                 </TableCell>
                 <TableCell>{new Date(transaction.date).toLocaleDateString('es-ES')}</TableCell>
                 <TableCell>
-                    <Badge variant={transaction.type === 'ingreso' ? 'secondary' : 'outline'} className={transaction.type === 'ingreso' ? 'text-green-600' : 'text-destructive'}>
-                        {transaction.type === 'ingreso' ? '+' : '-'} {formatCurrency(transaction.amount)}
-                    </Badge>
+                    <div className="flex flex-col items-start gap-1">
+                        <Badge variant={transaction.type === 'ingreso' ? 'secondary' : 'outline'} className={transaction.type === 'ingreso' ? 'text-green-600' : 'text-destructive'}>
+                            {transaction.type === 'ingreso' ? '+' : '-'} {formatCurrency(transaction.amount)}
+                        </Badge>
+                        {fx.isForeign && (
+                            <span className="text-[11px] text-muted-foreground font-mono">
+                                {formatNativeMoney(fx.originalAmount, fx.currency)} @ ${fx.exchangeRate.toLocaleString('es-AR')}
+                            </span>
+                        )}
+                    </div>
                 </TableCell>
                 <TableCell className='text-right'>
                     <Button variant="ghost" size="icon" onClick={() => handleOpenDialog(transaction)} disabled={transaction.type === 'pago'}>

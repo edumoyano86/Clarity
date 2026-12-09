@@ -14,12 +14,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { WalletAccount, WalletType } from '@/lib/definitions';
+import { NativeCurrency, WalletAccount, WalletType } from '@/lib/definitions';
 import { useFirestore, useUser, useCollection, useMemoFirebase } from '@/firebase';
 import { collection, addDoc, deleteDoc, doc } from 'firebase/firestore';
 import { Wallet, Landmark, Smartphone, Bitcoin, Plus, Trash2, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { usePrivacy } from '@/context/privacy-context';
+import { useUserPreferences } from '@/context/user-preferences-context';
+import {
+  NATIVE_CURRENCIES,
+  NATIVE_CURRENCY_LABELS,
+  convertNativeToArs,
+  formatNativeMoney,
+  getExchangeRateToArs,
+  normalizeNativeCurrency,
+} from '@/lib/multi-currency';
 
 const formatCurrency = (amount: number) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
@@ -30,10 +39,12 @@ export function WalletsSummary() {
   const firestore = useFirestore();
   const { toast } = useToast();
   const { mask } = usePrivacy();
+  const { dollarRate } = useUserPreferences();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [walletName, setWalletName] = useState('');
   const [walletType, setWalletType] = useState<WalletType>('fintech');
+  const [walletCurrency, setWalletCurrency] = useState<NativeCurrency>('ARS');
   const [initialBalance, setInitialBalance] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -51,10 +62,12 @@ export function WalletsSummary() {
       await addDoc(collection(firestore, 'users', user.uid, 'wallets'), {
         name: walletName.trim(),
         type: walletType,
+        currency: walletCurrency,
         balance: Number(initialBalance) || 0,
         createdAt: Date.now(),
       });
       setWalletName('');
+      setWalletCurrency('ARS');
       setInitialBalance('');
       setIsModalOpen(false);
       toast({
@@ -92,7 +105,11 @@ export function WalletsSummary() {
     }
   };
 
-  const totalInWallets = (wallets || []).reduce((sum, w) => sum + (Number(w.balance) || 0), 0);
+  const totalInWallets = (wallets || []).reduce((sum, w) => {
+    const cur = normalizeNativeCurrency(w.currency);
+    const rate = getExchangeRateToArs(cur, dollarRate);
+    return sum + convertNativeToArs(Number(w.balance) || 0, cur, rate);
+  }, 0);
 
   return (
     <>
@@ -134,11 +151,15 @@ export function WalletsSummary() {
                     </div>
                     <div>
                       <p className="font-semibold text-foreground">{w.name}</p>
-                      <p className="text-[10px] text-muted-foreground capitalize">{w.type}</p>
+                      <p className="text-[10px] text-muted-foreground capitalize">
+                        {w.type} • {normalizeNativeCurrency(w.currency)}
+                      </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-foreground">{mask(formatCurrency(w.balance))}</span>
+                    <span className="font-bold text-foreground">
+                      {mask(formatNativeMoney(w.balance, normalizeNativeCurrency(w.currency)))}
+                    </span>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -193,7 +214,22 @@ export function WalletsSummary() {
               </select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="wbalance">Saldo Actual Inicial</Label>
+              <Label htmlFor="wcurrency">Moneda Nativa</Label>
+              <select
+                id="wcurrency"
+                value={walletCurrency}
+                onChange={(e) => setWalletCurrency(e.target.value as NativeCurrency)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              >
+                {NATIVE_CURRENCIES.map((cur) => (
+                  <option key={cur} value={cur}>
+                    {NATIVE_CURRENCY_LABELS[cur]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wbalance">Saldo Actual Inicial ({walletCurrency})</Label>
               <Input
                 id="wbalance"
                 type="number"

@@ -27,7 +27,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { SavingsGoal } from "@/lib/definitions";
+import { NativeCurrency, SavingsGoal } from "@/lib/definitions";
+import {
+  NATIVE_CURRENCIES,
+  NATIVE_CURRENCY_LABELS,
+  formatNativeMoney,
+  normalizeNativeCurrency,
+} from "@/lib/multi-currency";
 
 export type { SavingsGoal };
 
@@ -49,6 +55,7 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
   const [title, setTitle] = useState("");
   const [targetAmount, setTargetAmount] = useState("");
   const [currentAmount, setCurrentAmount] = useState("");
+  const [goalCurrency, setGoalCurrency] = useState<NativeCurrency>("ARS");
   const [deadline, setDeadline] = useState("");
 
   const [goalToEdit, setGoalToEdit] = useState<SavingsGoal | null>(null);
@@ -78,6 +85,7 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
         title: title.trim(),
         targetAmount: Number(targetAmount) || 0,
         currentAmount: Number(currentAmount) || 0,
+        currency: goalCurrency,
         deadline: deadline.trim() || undefined,
       };
       await addDoc(collection(firestore, "users", user.uid, "savingsGoals"), {
@@ -87,6 +95,7 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
       setTitle("");
       setTargetAmount("");
       setCurrentAmount("");
+      setGoalCurrency("ARS");
       setDeadline("");
     } finally {
       setIsSaving(false);
@@ -159,9 +168,25 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
               <Input type="number" min="0" value={currentAmount} onChange={(e) => setCurrentAmount(e.target.value)} placeholder="120000" />
             </div>
           </div>
-          <div className="grid gap-2">
-            <Label>Fecha límite</Label>
-            <Input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="Ej: Septiembre" />
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div>
+              <Label>Moneda de la meta</Label>
+              <select
+                value={goalCurrency}
+                onChange={(e) => setGoalCurrency(e.target.value as NativeCurrency)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm mt-1"
+              >
+                {NATIVE_CURRENCIES.map((cur) => (
+                  <option key={cur} value={cur}>
+                    {NATIVE_CURRENCY_LABELS[cur]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label>Fecha límite</Label>
+              <Input value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="Ej: Septiembre" className="mt-1" />
+            </div>
           </div>
           <Button onClick={addGoal} size="sm" className="w-full" disabled={isSaving}>
             {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PlusCircle className="mr-2 h-4 w-4" />}
@@ -178,13 +203,14 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
           localGoals.map((goal) => {
             const progress = Math.min(100, (goal.currentAmount / Math.max(goal.targetAmount, 1)) * 100);
             const remaining = goal.targetAmount - goal.currentAmount;
+            const cur = normalizeNativeCurrency(goal.currency);
             return (
               <div key={goal.id} className="space-y-2 rounded-lg border p-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="font-medium">{goal.title}</p>
                     <p className="text-sm text-muted-foreground">
-                      {formatCurrency(goal.currentAmount)} de {formatCurrency(goal.targetAmount)}
+                      {formatNativeMoney(goal.currentAmount, cur)} de {formatNativeMoney(goal.targetAmount, cur)}
                     </p>
                   </div>
                   <div className="flex gap-2">
@@ -198,7 +224,7 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
                 </div>
                 <Progress value={progress} className="h-2" />
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>{remaining > 0 ? `${formatCurrency(remaining)} restante` : "Meta alcanzada"}</span>
+                  <span>{remaining > 0 ? `${formatNativeMoney(remaining, cur)} restante` : "Meta alcanzada"}</span>
                   {goal.deadline ? <span>{goal.deadline}</span> : null}
                 </div>
               </div>
@@ -213,7 +239,7 @@ export function SavingsGoals({ goals = [] }: SavingsGoalsProps) {
           <DialogHeader>
             <DialogTitle>Actualizar Ahorro: {goalToEdit?.title}</DialogTitle>
             <DialogDescription>
-              Meta total: {goalToEdit ? formatCurrency(goalToEdit.targetAmount) : ""}. Ingresa el nuevo monto acumulado.
+              Meta total: {goalToEdit ? formatNativeMoney(goalToEdit.targetAmount, normalizeNativeCurrency(goalToEdit.currency)) : ""}. Ingresa el nuevo monto acumulado.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">

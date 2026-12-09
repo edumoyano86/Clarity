@@ -15,7 +15,17 @@ import { Calendar } from '../ui/calendar';
 import { cn } from '@/lib/utils';
 import { es } from 'date-fns/locale';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Categoria, Transaction, Account, CategoryClassification } from '@/lib/definitions';
+import { Categoria, Transaction, Account, CategoryClassification, NativeCurrency } from '@/lib/definitions';
+import { useUserPreferences } from '@/context/user-preferences-context';
+import {
+  NATIVE_CURRENCIES,
+  NATIVE_CURRENCY_LABELS,
+  convertNativeToArs,
+  encodeTransactionFxNotes,
+  formatNativeMoney,
+  getExchangeRateToArs,
+  parseTransactionFxMeta,
+} from '@/lib/multi-currency';
 import { useFirestore } from '@/firebase';
 import { collection, addDoc, doc, setDoc, runTransaction } from 'firebase/firestore';
 import { scanReceiptWithAI } from '@/ai/flows/receipt-scanner';
@@ -26,6 +36,8 @@ const TransactionSchema = z.object({
   id: z.string().optional(),
   description: z.string().min(1, 'La descripción es requerida.'),
   amount: z.coerce.number({ invalid_type_error: 'La cantidad debe ser un número.'}).positive('La cantidad debe ser un número positivo'),
+  currency: z.enum(['ARS', 'USD', 'EUR', 'USDT']).default('ARS'),
+  exchangeRate: z.coerce.number().positive('El tipo de cambio debe ser mayor a 0.').optional(),
   date: z.date({ required_error: 'La fecha es requerida.'}),
   categoryId: z.string().optional(),
   accountId: z.string().optional(),
@@ -46,6 +58,7 @@ interface TransactionFormProps {
 export function TransactionForm({ categorias, accounts, userId, transaction, initialData, onFormSuccess, activeTab }: TransactionFormProps) {
     const { toast } = useToast();
     const firestore = useFirestore();
+    const { dollarRate } = useUserPreferences();
     const [isLoading, setIsLoading] = useState(false);
     const [isScanning, setIsScanning] = useState(false);
     const receiptInputRef = React.useRef<HTMLInputElement>(null);
@@ -120,6 +133,9 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
     });
 
     const accountId = watch('accountId');
+    const selectedCurrency = watch('currency') || 'ARS';
+    const watchedAmount = watch('amount');
+    const watchedRate = watch('exchangeRate');
 
     const handleReceiptFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
@@ -192,10 +208,13 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
     
     useEffect(() => {
         if (transaction) {
+            const fx = parseTransactionFxMeta(transaction);
             reset({
                 id: transaction.id,
                 description: transaction.description,
-                amount: transaction.amount,
+                amount: fx.isForeign ? fx.originalAmount : transaction.amount,
+                currency: fx.currency,
+                exchangeRate: fx.isForeign ? fx.exchangeRate : getExchangeRateToArs(fx.currency, dollarRate),
                 categoryId: transaction.categoryId,
                 date: new Date(transaction.date),
                 accountId: transaction.accountId || '',
@@ -205,6 +224,8 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                 id: '',
                 description: initialData.description || '',
                 amount: initialData.amount,
+                currency: initialData.currency || 'ARS',
+                exchangeRate: initialData.exchangeRate || getExchangeRateToArs(initialData.currency || 'ARS', dollarRate),
                 categoryId: initialData.categoryId || '',
                 date: initialData.date ? new Date(initialData.date) : new Date(),
                 accountId: '',
@@ -218,12 +239,14 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                 id: '',
                 description: '',
                 amount: undefined,
+                currency: 'ARS',
+                exchangeRate: 1,
                 categoryId: '',
                 date: new Date(),
                 accountId: '',
             });
         }
-    }, [transaction, initialData, reset]);
+    }, [transaction, initialData, reset, dollarRate]);
 
     const onSubmit: SubmitHandler<FormValues> = async (data) => {
         setIsLoading(true);
@@ -235,6 +258,16 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
 
         try {
             const collectionRef = collection(firestore, "users", userId, "transactions");
+            const txCurrency: NativeCurrency = data.currency || 'ARS';
+            const effectiveRate =
+                txCurrency === 'ARS'
+                    ? 1
+                    : (Number(data.exchangeRate) > 0
+                        ? Number(data.exchangeRate)
+                        : getExchangeRateToArs(txCurrency, dollarRate));
+            const amountInArs = convertNativeToArs(data.amount, txCurrency, effectiveRate);
+            const existingCleanNotes = transaction ? parseTransactionFxMeta(transaction).cleanNotes : '';
+            const fxNotes = encodeTransactionFxNotes(data.amount, txCurrency, effectiveRate, existingCleanNotes);
 
             if (activeTab === 'ingreso' && data.accountId) {
                 // Double-entry: create income, create payment, update account
@@ -247,23 +280,26 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                     }
                     const currentAccountData = accountDoc.data() as Account;
                     
-                    const paymentAmount = data.amount;
+                    const paymentAmount = amountInArs;
                     const newPaidAmount = currentAccountData.paidAmount + paymentAmount;
                     const newStatus = newPaidAmount >= currentAccountData.amount ? 'pagada' : 'pendiente';
 
                     // 1. Create the income transaction
-                    const incomeData = {
+                    const incomeData: Record<string, unknown> = {
                         type: 'ingreso' as const,
-                        amount: data.amount,
+                        amount: amountInArs,
+                        currency: txCurrency,
                         date: data.date.getTime(),
                         description: data.description,
                     };
+                    if (fxNotes) incomeData.notes = fxNotes;
                     firestoreTransaction.set(doc(collectionRef), incomeData);
 
                     // 2. Create the payment transaction
                     const paymentTransactionData = {
                         type: 'pago' as const,
                         amount: paymentAmount,
+                        currency: 'ARS',
                         date: data.date.getTime(),
                         description: `Pago de ${currentAccountData.name}`,
                         accountId: data.accountId,
@@ -289,18 +325,20 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                     }
                     const currentAccountData = accountDoc.data() as Account;
 
-                    const paymentAmount = data.amount;
+                    const paymentAmount = amountInArs;
                     const newPaidAmount = currentAccountData.paidAmount + paymentAmount;
                     const newStatus = newPaidAmount >= currentAccountData.amount ? 'pagada' : 'pendiente';
 
                     // 1. Create the payment transaction
-                    const paymentTransaction = {
+                    const paymentTransaction: Record<string, unknown> = {
                         type: 'pago' as const,
                         amount: paymentAmount,
+                        currency: txCurrency,
                         date: data.date.getTime(),
                         description: data.description || `Pago de ${currentAccountData.name}`,
                         accountId: data.accountId,
                     };
+                    if (fxNotes) paymentTransaction.notes = fxNotes;
                     firestoreTransaction.set(doc(collectionRef), paymentTransaction);
 
                     // 2. Update the account
@@ -314,22 +352,23 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
 
             } else {
                  // Regular income, expense, or edit transaction
-                const { id, accountId, ...txData } = data;
-                
-                const dataToSave: any = {
-                    ...txData,
+                const dataToSave: Record<string, unknown> = {
+                    description: data.description,
+                    amount: amountInArs,
+                    currency: txCurrency,
                     type: activeTab,
-                    date: txData.date.getTime(),
+                    date: data.date.getTime(),
                 };
-
-                if (activeTab === 'gasto') {
-                    dataToSave.categoryId = txData.categoryId;
-                } else {
-                    delete dataToSave.categoryId;
+                if (fxNotes) {
+                    dataToSave.notes = fxNotes;
                 }
 
-                if (id) {
-                    await setDoc(doc(collectionRef, id), dataToSave, { merge: true });
+                if (activeTab === 'gasto' && data.categoryId) {
+                    dataToSave.categoryId = data.categoryId;
+                }
+
+                if (data.id) {
+                    await setDoc(doc(collectionRef, data.id), dataToSave, { merge: true });
                 } else {
                     await addDoc(collectionRef, dataToSave);
                 }
@@ -404,11 +443,65 @@ export function TransactionForm({ categorias, accounts, userId, transaction, ini
                 <Input id="description" placeholder={activeTab === 'gasto' ? "Ej: Cena con amigos" : "Ej: Salario Mensual"} {...register('description')} />
                 {errors.description && <p className="text-sm text-destructive">{errors.description.message}</p>}
             </div>
-            <div>
-                <Label htmlFor="amount">Cantidad</Label>
-                <Input id="amount" type="number" step="0.01" placeholder="Ej: 4500.50" {...register('amount')} />
-                {errors.amount && <p className="text-sm text-destructive">{errors.amount.message}</p>}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                    <Label htmlFor="amount">Cantidad ({selectedCurrency})</Label>
+                    <Input id="amount" type="number" step="0.01" placeholder="Ej: 4500.50" {...register('amount')} />
+                    {errors.amount && <p className="text-sm text-destructive">{errors.amount.message}</p>}
+                </div>
+                <div>
+                    <Label htmlFor="currency">Moneda</Label>
+                    <Controller
+                        name="currency"
+                        control={control}
+                        render={({ field }) => (
+                            <Select
+                                value={field.value || 'ARS'}
+                                onValueChange={(val) => {
+                                    const nextCur = val as NativeCurrency;
+                                    field.onChange(nextCur);
+                                    setValue('exchangeRate', getExchangeRateToArs(nextCur, dollarRate));
+                                }}
+                            >
+                                <SelectTrigger id="currency">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {NATIVE_CURRENCIES.map((cur) => (
+                                        <SelectItem key={cur} value={cur}>
+                                            {NATIVE_CURRENCY_LABELS[cur]}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        )}
+                    />
+                </div>
             </div>
+
+            {selectedCurrency !== 'ARS' && (
+                <div className="rounded-lg border bg-muted/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor="exchangeRate" className="text-xs">
+                            Cotización de referencia ({selectedCurrency} → ARS)
+                        </Label>
+                        <span className="text-xs font-semibold text-primary">
+                            ≈ {formatNativeMoney(
+                                convertNativeToArs(Number(watchedAmount) || 0, selectedCurrency, Number(watchedRate) || getExchangeRateToArs(selectedCurrency, dollarRate)),
+                                'ARS'
+                            )}
+                        </span>
+                    </div>
+                    <Input
+                        id="exchangeRate"
+                        type="number"
+                        step="0.01"
+                        {...register('exchangeRate')}
+                        className="h-8 text-xs bg-background"
+                    />
+                    {errors.exchangeRate && <p className="text-xs text-destructive">{errors.exchangeRate.message}</p>}
+                </div>
+            )}
             
             {(activeTab === 'ingreso' || activeTab === 'gasto') && pendingAccounts.length > 0 && (
                 <div>

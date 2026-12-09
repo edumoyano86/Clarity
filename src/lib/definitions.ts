@@ -29,6 +29,8 @@ export type WalletAccount = {
   currency?: string;
 };
 
+export type NativeCurrency = 'ARS' | 'USD' | 'EUR' | 'USDT';
+
 export type Transaction = {
   id: string;
   type: 'ingreso' | 'gasto' | 'pago';
@@ -38,6 +40,8 @@ export type Transaction = {
   categoryId?: string; // Solo para gastos
   accountId?: string; // Para pagos, el ID de la cuenta que salda
   walletId?: string; // Billetera o cuenta de origen/destino
+  currency?: NativeCurrency;
+  notes?: string;
 };
 
 export type Gasto = Transaction & { type: 'gasto' };
@@ -68,9 +72,11 @@ export type Note = {
     updatedAt: number; // timestamp
 };
 
+export type RiskProfile = 'conservador' | 'moderado' | 'agresivo';
+
 export type Investment = {
     id: string; // The unique ID for the investment document in Firestore.
-    assetType: 'crypto' | 'stock' | 'fund';
+    assetType: 'crypto' | 'stock' | 'fund' | 'plazo_fijo' | 'billetera_remunerada';
     name: string;
     symbol?: string; // e.g., 'BTC', 'AAPL'. Optional for funds.
     amount: number;
@@ -78,6 +84,37 @@ export type Investment = {
     coinGeckoId?: string; // The unique ID from CoinGecko, e.g., 'bitcoin'. Required for cryptos.
     ratio?: number; // Optional conversion ratio for CEDEARs (default to 1)
     purchasePrice?: number | null; // Optional custom purchase price in ARS
+    tna?: number; // Tasa Nominal Anual (%) for fixed income / remunerated wallets / funds
+    maturityDate?: number; // Optional maturity timestamp (e.g. Plazo Fijo)
+    targetPrice?: number | null; // Price alert target in asset native currency
+    alertDirection?: 'above' | 'below';
+    realizedPnlArs?: number;
+    totalDividendsArs?: number;
+};
+
+export type InvestmentTrade = {
+    id: string;
+    investmentId: string;
+    assetName: string;
+    symbol?: string;
+    assetType: Investment['assetType'];
+    amount: number;
+    sellUnitPriceArs: number;
+    costBasisUnitArs: number;
+    totalProceedsArs: number;
+    realizedPnlArs: number;
+    date: number;
+};
+
+export type InvestmentDividend = {
+    id: string;
+    investmentId?: string;
+    assetName: string;
+    symbol?: string;
+    amountArs: number;
+    kind: 'dividendo' | 'renta' | 'interes';
+    date: number;
+    notes?: string;
 };
 
 // For Price APIs
@@ -115,6 +152,7 @@ export type SavingsGoal = {
   title: string;
   targetAmount: number;
   currentAmount: number;
+  currency?: NativeCurrency;
   deadline?: string;
   createdAt?: number;
 };

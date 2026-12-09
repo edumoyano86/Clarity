@@ -106,7 +106,7 @@ Herramientas financieras clave para uso diario realista en Argentina y LATAM.
     - Resumen mensual por ciclo con botón "Pagar resumen" que debite de una
       billetera (`walletId`).
 
-[ X] 2.2 Multi-Moneda Nativa (ARS / USD / EUR / USDT) + Ajuste por Inflación
+[ X] 2.2 Multi-Moneda Nativa (ARS / USD / EUR / USDT) + Ajuste por Inflación (Completado: registro con moneda/TC en `notes` [FX:...], billeteras/metas multivaluta y gráfico comparativo solo lectura Nominal / IPC / USD constantes)
     - Permitir registrar transacciones, cuentas y metas en su moneda original
       guardando el tipo de cambio de referencia del día.
     - Agregar selector de vista en Dashboard e históricos: "ARS nominal",
@@ -121,7 +121,7 @@ Herramientas financieras clave para uso diario realista en Argentina y LATAM.
       `walletId` actualizando saldos atómicamente, y enviar notificaciones Web Push
       (FCM) ante vencimientos inminentes o desvíos del presupuesto 50/30/20.
 
-[ X] 2.4 Inversiones Pro v2 (Rendimiento Real, TNA y Rebalanceo)
+[ X] 2.4 Inversiones Pro v2 (Rendimiento Real, TNA y Rebalanceo) (Completado: PPP/Realizado vs No Realizado, TNA FCI/Plazos Fijos/Billeteras, dividendos, alertas objetivo y rebalanceo por perfil)
     - Calcular P&L Realizado vs No Realizado (PPP / FIFO) por posición.
     - Incorporar registro de dividendos/rentas y soporte nativo para instrumentos
       locales (FCI, Plazos Fijos y Billeteras Remuneradas con cálculo por TNA).
@@ -142,7 +142,7 @@ FASE 3: INTELIGENCIA ARTIFICIAL ACCIONABLE Y AUTOMATIZACIÓN BANCARIA
 ================================================================================
 Pasar de IA consultiva y sincronización simulada a automatización real.
 
-[ X] 3.1 Clarity AI Copilot v2 con Genkit Tools (Function Calling)
+[ X] 3.1 Clarity AI Copilot v2 con Genkit Tools (Function Calling) (Completado: `/api/copilot` con `ai.dynamicTool` en vivo y tarjetas de confirmación en UI)
     - Evolucionar `src/ai/flows/clarity-chat.ts` para que el asistente consulte
       Firestore bajo demanda (transacciones del mes, vencimientos, metas,
       billeteras) en lugar de depender de un resumen estático.
@@ -184,7 +184,7 @@ Convertir el hub de contenido en un lector y laboratorio culinario de nivel pro.
     - Botón "Resumir en 3 claves", traducción in-app limpia de noticias en
       inglés al español y cálculo automático de tiempo estimado de lectura.
 
-[X ] 4.3 Laboratorio de Pastelería v2 (Modo Cocina Interactivo + IA)
+[X ] 4.3 Laboratorio de Pastelería v2 (Modo Cocina Interactivo + IA) (Completado: timers en pasos, lectura TTS manos libres, `/api/sentinel/pastry-ai` sustitución/dietas y versiones guardadas)
     - Temporizadores integrados por paso de receta y lectura por voz manos
       libres (TTS) para cocinar sin tocar la pantalla.
     - Adaptador con IA para sustituir ingredientes faltantes o convertir recetas
@@ -197,7 +197,7 @@ Convertir el hub de contenido en un lector y laboratorio culinario de nivel pro.
     - Etiquetas múltiples en colección guardada, buscador full-text sobre
       títulos/notas/extractos y marca de estado "Pendiente / Leído".
 
-[ X] 4.5 Motor "Para Ti" v2 (`src/lib/sentinel/recommendationEngine.ts`)
+[ X] 4.5 Motor "Para Ti" v2 (`src/lib/sentinel/recommendationEngine.ts`) (Completado: feedback Más/Menos, silenciar fuentes, decaimiento temporal y señales locales de lectura)
     - Feedback explícito bidireccional ("Más como esto" / "Menos de esto" /
       silenciar fuente o tópico), decaimiento temporal para que intereses viejos
       pierdan peso y señales implícitas locales de lectura (sin enviar ruido).
@@ -214,12 +214,12 @@ Conectar las dos mitades de la app para que se potencien entre sí.
     - Calcular automáticamente cómo impacta esa compra en tu 30% disponible de
       la regla 50/30/20 antes de decidir comprar.
 
-[X ] 5.2 Recetas de Pastelería <-> Presupuesto y Lista de Compras
+[X ] 5.2 Recetas de Pastelería <-> Presupuesto y Lista de Compras (Completado: lista de compras tildable con costo ARS y registro directo en Clarity `/transacciones`)
     - Transformar los ingredientes escalados en `src/lib/sentinel/recipeScaler.ts`
       en una lista de compras tildable con costo estimado y registro en 1 clic
       hacia `/transacciones`.
 
-[X ] 5.3 Radar de Noticias de tu Portafolio (`/inversiones` <-> Noticias)
+[X ] 5.3 Radar de Noticias de tu Portafolio (`/inversiones` <-> Noticias) (Completado: `/api/sentinel/portfolio-radar` + lector in-app de Sentinel dentro de Inversiones)
     - Cruzar automáticamente los tickers y criptoactivos que posees en Clarity
       con Sentinel Noticias/Finanzas para mostrar un bloque contextual con
       novedades relevantes de tus tenencias.
@@ -295,12 +295,12 @@ Ola 2 - Alto Impacto Diario (1 semana) [COMPLETADA]:
   * 5.1 Conexión Cazador de Precios <-> Lista de Deseos (Hecho)
   * 6.1 Bloqueo por PIN/Biometría y auto-bloqueo de Bóveda Oscura (Hecho)
 
-Ola 3 - Diferenciación Pro (2 semanas):
-  * 3.1 Clarity AI Copilot v2 con Genkit Tools accionables
-  * 2.2 Multi-moneda nativa + ajuste por inflación / USD histórico
-  * 2.4 Inversiones Pro v2 (P&L real, TNA, alertas y rebalanceo)
-  * 4.3 Pastelería Modo Cocina (timers, voz, sustituciones)
-  * 4.5 Motor "Para Ti" v2 + 5.2 Lista de compras + 5.3 Radar de Portafolio
+Ola 3 - Diferenciación Pro (2 semanas) [COMPLETADA]:
+  * 3.1 Clarity AI Copilot v2 con Genkit Tools accionables (Hecho)
+  * 2.2 Multi-moneda nativa + ajuste por inflación / USD histórico (Hecho)
+  * 2.4 Inversiones Pro v2 (P&L real, TNA, alertas y rebalanceo) (Hecho)
+  * 4.3 Pastelería Modo Cocina (timers, voz, sustituciones) (Hecho)
+  * 4.5 Motor "Para Ti" v2 + 5.2 Lista de compras + 5.3 Radar de Portafolio (Hecho)
 
 Ola 4 - Escala, Automatización y Producción (continuo):
   * 1.4 Resúmenes mensuales + paginación Firestore

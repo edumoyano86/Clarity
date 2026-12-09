@@ -25,6 +25,7 @@ import { MonthlyReportDialog } from "@/components/dashboard/monthly-report-dialo
 import { ClarityScoreWidget } from "@/components/dashboard/clarity-score-widget";
 import { CashFlowForecastCard } from "@/components/dashboard/cash-flow-forecast";
 import { MoneyLeaksWidget } from "@/components/dashboard/money-leaks-widget";
+import { MonthlyComparisonChart } from "@/components/dashboard/monthly-comparison-chart";
 
 type Periodo = 'mes_actual' | 'mes_pasado' | 'ultimos_3_meses' | 'ano_actual';
 
@@ -371,6 +372,7 @@ export default function DashboardPage() {
             />
             <BalanceChart ingresos={dashboardData.totalIngresos} gastos={dashboardData.totalGastos} />
           </div>
+          <MonthlyComparisonChart transactions={transactions || []} />
           <div className="grid gap-8 md:grid-cols-2">
             <ExpensesChart 
               data={dashboardData.gastosPorCategoria} 

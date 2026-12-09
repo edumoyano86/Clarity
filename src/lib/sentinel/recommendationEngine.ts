@@ -1,11 +1,26 @@
-import type { FeedItem, FollowedCreator } from './types';
+import type {
+  FeedItem,
+  FollowedCreator,
+  ImplicitReadSignal,
+  TastePreferences,
+} from './types';
 
 export type TasteBucketKey = 'news' | 'pastry' | 'deals' | 'vault';
+
+export const DEFAULT_TASTE_PREFERENCES: TastePreferences = {
+  feedback: [],
+  mutedSources: [],
+  mutedTopics: [],
+};
 
 export interface CategoryTasteBucket {
   keywordWeights: Record<string, number>;
   sourceWeights: Record<string, number>;
   tagWeights: Record<string, number>;
+  negativeKeywordWeights: Record<string, number>;
+  negativeSourceWeights: Record<string, number>;
+  mutedSources: string[];
+  mutedTopics: string[];
   followedCreators: Array<{
     id: string;
     name: string;
@@ -15,6 +30,8 @@ export interface CategoryTasteBucket {
   }>;
   durationWeights: Record<'short' | 'medium' | 'long', number>;
   savedCount: number;
+  feedbackCount: number;
+  implicitCount: number;
   topKeywords: string[];
 }
 
@@ -89,11 +106,30 @@ function createEmptyBucket(): CategoryTasteBucket {
     keywordWeights: {},
     sourceWeights: {},
     tagWeights: {},
+    negativeKeywordWeights: {},
+    negativeSourceWeights: {},
+    mutedSources: [],
+    mutedTopics: [],
     followedCreators: [],
     durationWeights: { short: 0, medium: 0, long: 0 },
     savedCount: 0,
+    feedbackCount: 0,
+    implicitCount: 0,
     topKeywords: [],
   };
+}
+
+export function computeTemporalDecay(
+  timestampMs?: number | string,
+  nowMs = Date.now(),
+  halfLifeDays = 21
+): number {
+  if (!timestampMs) return 1;
+  const ts = typeof timestampMs === 'number' ? timestampMs : Date.parse(timestampMs);
+  if (!Number.isFinite(ts) || ts <= 0) return 1;
+  const ageDays = Math.max(0, (nowMs - ts) / (24 * 60 * 60 * 1000));
+  const raw = Math.pow(0.5, ageDays / Math.max(1, halfLifeDays));
+  return Math.max(0.15, Math.min(1, raw));
 }
 
 function addTokenWeight(
@@ -101,17 +137,21 @@ function addTokenWeight(
   token: string,
   weight: number
 ): void {
-  if (!token) return;
-  target[token] = Math.min(40, (target[token] || 0) + weight);
+  if (!token || weight <= 0) return;
+  target[token] = Math.min(45, (target[token] || 0) + weight);
 }
 
 /**
- * Builds a category-isolated taste profile from the user's saved ("Me gusta") items
- * and followed creators/channels without leaking keywords across unrelated tabs.
+ * Builds a category-isolated taste profile from saved items, followed creators,
+ * explicit "more/less" feedback, muted sources/topics, local implicit read signals,
+ * and exponential temporal decay.
  */
 export function buildUserTasteProfile(
   savedItems: FeedItem[],
-  followedCreators: FollowedCreator[] = []
+  followedCreators: FollowedCreator[] = [],
+  tastePrefs: TastePreferences = DEFAULT_TASTE_PREFERENCES,
+  implicitSignals: ImplicitReadSignal[] = [],
+  nowMs = Date.now()
 ): UserTasteProfile {
   const buckets: Record<TasteBucketKey, CategoryTasteBucket> = {
     news: createEmptyBucket(),
@@ -124,28 +164,29 @@ export function buildUserTasteProfile(
     const bucketKey = normalizeTasteCategory(item.category);
     const bucket = buckets[bucketKey];
     bucket.savedCount += 1;
+    const decay = computeTemporalDecay(item.created_at, nowMs);
 
     if (item.source_name) {
       const src = normalizeText(item.source_name);
-      if (src) addTokenWeight(bucket.sourceWeights, src, 6);
+      if (src) addTokenWeight(bucket.sourceWeights, src, 6 * decay);
     }
 
     const titleTokens = Array.from(new Set(tokenizeTasteText(item.title)));
     for (const tok of titleTokens) {
-      addTokenWeight(bucket.keywordWeights, tok, 4);
+      addTokenWeight(bucket.keywordWeights, tok, 4 * decay);
     }
 
     if (item.description) {
       const descTokens = Array.from(new Set(tokenizeTasteText(item.description))).slice(0, 12);
       for (const tok of descTokens) {
-        addTokenWeight(bucket.keywordWeights, tok, 1);
+        addTokenWeight(bucket.keywordWeights, tok, 1 * decay);
       }
     }
 
     if (item.notes) {
       const noteTokens = Array.from(new Set(tokenizeTasteText(item.notes)));
       for (const tok of noteTokens) {
-        addTokenWeight(bucket.keywordWeights, tok, 3);
+        addTokenWeight(bucket.keywordWeights, tok, 3 * decay);
       }
     }
 
@@ -153,17 +194,17 @@ export function buildUserTasteProfile(
       for (const rawTag of item.tags) {
         const cleanTag = normalizeText(rawTag);
         if (cleanTag && !TASTE_STOP_WORDS.has(cleanTag)) {
-          addTokenWeight(bucket.tagWeights, cleanTag, 5);
+          addTokenWeight(bucket.tagWeights, cleanTag, 5 * decay);
         }
         for (const tok of tokenizeTasteText(rawTag)) {
-          addTokenWeight(bucket.keywordWeights, tok, 3);
+          addTokenWeight(bucket.keywordWeights, tok, 3 * decay);
         }
       }
     }
 
     if (bucketKey === 'vault') {
       const durBucket = durationBucketForSec(item.duration_sec);
-      if (durBucket) bucket.durationWeights[durBucket] += 1;
+      if (durBucket) bucket.durationWeights[durBucket] += decay;
     }
   }
 
@@ -184,10 +225,56 @@ export function buildUserTasteProfile(
     }
   }
 
+  const normalizedMutedSources = (tastePrefs.mutedSources || [])
+    .map((s) => normalizeText(s))
+    .filter(Boolean);
+  const normalizedMutedTopics = (tastePrefs.mutedTopics || [])
+    .map((t) => normalizeText(t))
+    .filter(Boolean);
+
+  for (const key of Object.keys(buckets) as TasteBucketKey[]) {
+    buckets[key].mutedSources = normalizedMutedSources;
+    buckets[key].mutedTopics = normalizedMutedTopics;
+  }
+
+  for (const fb of tastePrefs.feedback || []) {
+    const bucketKey = normalizeTasteCategory(fb.category);
+    const bucket = buckets[bucketKey];
+    bucket.feedbackCount += 1;
+    const decay = computeTemporalDecay(fb.createdAt, nowMs);
+    const srcNorm = fb.sourceName ? normalizeText(fb.sourceName) : '';
+    const kws = (fb.keywords || []).slice(0, 6).map((k) => normalizeText(k)).filter(Boolean);
+
+    if (fb.action === 'more') {
+      if (srcNorm) addTokenWeight(bucket.sourceWeights, srcNorm, 8 * decay);
+      for (const kw of kws) addTokenWeight(bucket.keywordWeights, kw, 5 * decay);
+    } else {
+      if (srcNorm) addTokenWeight(bucket.negativeSourceWeights, srcNorm, 12 * decay);
+      for (const kw of kws) addTokenWeight(bucket.negativeKeywordWeights, kw, 7 * decay);
+    }
+  }
+
+  for (const sig of implicitSignals || []) {
+    if (!sig || (sig.dwellMs || 0) < 8000) continue;
+    const bucketKey = normalizeTasteCategory(sig.category);
+    const bucket = buckets[bucketKey];
+    bucket.implicitCount += 1;
+    const decay = computeTemporalDecay(sig.createdAt, nowMs, 14);
+    const dwellBoost = sig.dwellMs >= 45_000 ? 1.5 : 1.0;
+    if (sig.sourceName) {
+      const src = normalizeText(sig.sourceName);
+      if (src) addTokenWeight(bucket.sourceWeights, src, 2.5 * decay * dwellBoost);
+    }
+    for (const rawKw of (sig.keywords || []).slice(0, 5)) {
+      const kw = normalizeText(rawKw);
+      if (kw) addTokenWeight(bucket.keywordWeights, kw, 2 * decay * dwellBoost);
+    }
+  }
+
   for (const key of Object.keys(buckets) as TasteBucketKey[]) {
     const bucket = buckets[key];
     bucket.topKeywords = Object.entries(bucket.keywordWeights)
-      .filter(([, weight]) => weight >= 4)
+      .filter(([kw, weight]) => weight >= 4 && (bucket.negativeKeywordWeights[kw] || 0) < weight)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8)
       .map(([kw]) => kw);
@@ -195,7 +282,13 @@ export function buildUserTasteProfile(
 
   return {
     buckets,
-    totalSignals: savedItems.length + followedCreators.length,
+    totalSignals:
+      savedItems.length +
+      followedCreators.length +
+      (tastePrefs.feedback?.length || 0) +
+      (tastePrefs.mutedSources?.length || 0) +
+      (tastePrefs.mutedTopics?.length || 0) +
+      (implicitSignals?.filter((s) => (s.dwellMs || 0) >= 8000).length || 0),
   };
 }
 
@@ -223,12 +316,33 @@ export function scoreFeedItemsByTaste(
   const isGlobalTab = activeCategory === 'Todo' || activeCategory === 'all';
   const fallbackBucketKey = normalizeTasteCategory(activeCategory);
 
-  const scored = items.map((item, idx) => {
+  const visibleItems = items.filter((item) => {
+    const bucketKey = isGlobalTab ? normalizeTasteCategory(item.category) : fallbackBucketKey;
+    const bucket = profile.buckets[bucketKey];
+    const srcLower = normalizeText(item.source_name || '');
+    if (srcLower && bucket.mutedSources.some((m) => srcLower === m || srcLower.includes(m))) {
+      return false;
+    }
+    if (bucket.mutedTopics.length > 0) {
+      const fullLower = normalizeText(
+        `${item.title || ''} ${item.description || ''} ${(item.tags || []).join(' ')}`
+      );
+      if (bucket.mutedTopics.some((t) => fullLower.includes(t))) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const scored = visibleItems.map((item, idx) => {
     const bucketKey = isGlobalTab ? normalizeTasteCategory(item.category) : fallbackBucketKey;
     const bucket = profile.buckets[bucketKey];
 
     const hasBucketSignals =
-      bucket.savedCount > 0 || bucket.followedCreators.length > 0;
+      bucket.savedCount > 0 ||
+      bucket.followedCreators.length > 0 ||
+      bucket.feedbackCount > 0 ||
+      bucket.implicitCount > 0;
     if (!hasBucketSignals) {
       return {
         item,
@@ -262,19 +376,27 @@ export function scoreFeedItemsByTaste(
       }
     }
 
-    // 2. Previously liked source affinity (+10)
+    // 2. Previously liked or explicitly downvoted source affinity
     if (sourceLower && (bucket.sourceWeights[sourceLower] || 0) >= 6) {
-      affinityScore += Math.min(12, Math.round(bucket.sourceWeights[sourceLower] * 0.8));
+      affinityScore += Math.min(14, Math.round(bucket.sourceWeights[sourceLower] * 0.8));
       reasons.push(`Fuente: ${item.source_name}`);
     }
+    if (sourceLower && (bucket.negativeSourceWeights[sourceLower] || 0) > 0) {
+      affinityScore -= Math.min(28, Math.round(bucket.negativeSourceWeights[sourceLower] * 1.5));
+    }
 
-    // 3. Matching tags & keywords
+    // 3. Matching tags & keywords + negative feedback penalty
     const matchedKeywords: Array<{ word: string; weight: number }> = [];
+    let negativePenalty = 0;
     for (const tok of itemTokens) {
       const kwWeight = bucket.keywordWeights[tok] || 0;
       const tagWeight = bucket.tagWeights[tok] || 0;
-      const combined = Math.max(kwWeight, tagWeight);
-      if (combined >= 4) {
+      const negWeight = bucket.negativeKeywordWeights[tok] || 0;
+      if (negWeight > 0) {
+        negativePenalty += Math.min(12, negWeight);
+      }
+      const combined = Math.max(kwWeight, tagWeight) - negWeight * 0.5;
+      if (combined >= 3.5) {
         matchedKeywords.push({ word: tok, weight: combined });
       }
     }
@@ -292,6 +414,10 @@ export function scoreFeedItemsByTaste(
       }
     }
 
+    if (negativePenalty > 0) {
+      affinityScore -= Math.min(35, Math.round(negativePenalty));
+    }
+
     // 4. Vault duration preference (+7)
     if (bucketKey === 'vault') {
       const prefDur = getPreferredVaultDuration(bucket);
@@ -302,14 +428,14 @@ export function scoreFeedItemsByTaste(
     }
 
     const originalPositionScore = Math.max(0, 50 - idx * 1.15);
-    const cappedAffinity = Math.min(60, affinityScore);
+    const cappedAffinity = Math.max(-45, Math.min(60, affinityScore));
     const blendedScore = originalPositionScore + cappedAffinity;
 
     const annotated: FeedItem =
       affinityScore >= 8
         ? {
             ...item,
-            _affinityScore: affinityScore,
+            _affinityScore: Math.round(affinityScore),
             _affinityReasons: reasons.slice(0, 2),
           }
         : item;
@@ -317,8 +443,8 @@ export function scoreFeedItemsByTaste(
     return { item: annotated, blendedScore, affinityScore };
   });
 
-  if (scored.every((s) => s.affinityScore < 8)) {
-    return items;
+  if (scored.every((s) => s.affinityScore < 8 && s.affinityScore > -8)) {
+    return visibleItems;
   }
 
   scored.sort((a, b) => b.blendedScore - a.blendedScore);

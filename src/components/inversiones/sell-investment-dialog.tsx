@@ -97,6 +97,7 @@ export function SellInvestmentDialog({
 
         const investmentRef = doc(firestore, 'users', userId, 'investments', investment.id);
         const transactionsRef = collection(firestore, 'users', userId, 'transactions');
+        const tradesRef = collection(firestore, 'users', userId, 'investmentTrades');
         
         try {
             await runTransaction(firestore, async (transaction) => {
@@ -107,24 +108,47 @@ export function SellInvestmentDialog({
                 const currentInvestment = investmentDoc.data() as Investment;
 
                 const remainingAmount = currentInvestment.amount - data.amount;
+                const sellUnitPriceArs = showInArs ? data.sellPrice : data.sellPrice * dollarRate;
+                const costBasisUnitArs =
+                    currentInvestment.purchasePrice && currentInvestment.purchasePrice > 0
+                        ? currentInvestment.purchasePrice
+                        : (currentPrice || sellUnitPriceArs);
+                const totalValueInArs = Math.round(data.amount * sellUnitPriceArs * 100) / 100;
+                const realizedPnlArs =
+                    Math.round((sellUnitPriceArs - costBasisUnitArs) * data.amount * 100) / 100;
+                const prevRealized = Number(currentInvestment.realizedPnlArs) || 0;
 
                 // 1. Update or delete the investment document
                 if (remainingAmount > 1e-8) { // Use a small epsilon for float comparison
-                    transaction.update(investmentRef, { amount: remainingAmount });
+                    transaction.update(investmentRef, {
+                        amount: remainingAmount,
+                        realizedPnlArs: Math.round((prevRealized + realizedPnlArs) * 100) / 100,
+                    });
                 } else {
                     transaction.delete(investmentRef);
                 }
 
-                // 2. Create a new income transaction for the sale (stored in ARS)
-                const totalValueInArs = showInArs 
-                    ? (data.amount * data.sellPrice)
-                    : (data.amount * data.sellPrice * dollarRate);
+                // 2. Record realized trade history
+                transaction.set(doc(tradesRef), {
+                    investmentId: investment.id,
+                    assetName: currentInvestment.name,
+                    symbol: currentInvestment.symbol || '',
+                    assetType: currentInvestment.assetType,
+                    amount: data.amount,
+                    sellUnitPriceArs: Math.round(sellUnitPriceArs * 100) / 100,
+                    costBasisUnitArs: Math.round(costBasisUnitArs * 100) / 100,
+                    totalProceedsArs: totalValueInArs,
+                    realizedPnlArs,
+                    date: Date.now(),
+                });
 
+                // 3. Create a new income transaction for the sale (stored in ARS)
                 const incomeTransaction = {
                     type: 'ingreso' as const,
                     amount: totalValueInArs,
-                    date: new Date().getTime(),
-                    description: `Venta de ${formatNumber(data.amount)} ${(currentInvestment.symbol || investment.symbol || '').toUpperCase()}`,
+                    currency: 'ARS',
+                    date: Date.now(),
+                    description: `Venta de ${formatNumber(data.amount)} ${(currentInvestment.symbol || currentInvestment.name || '').toUpperCase()}`,
                 };
                 transaction.set(doc(transactionsRef), incomeTransaction);
             });

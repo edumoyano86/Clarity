@@ -17,13 +17,14 @@ import { es } from 'date-fns/locale';
 import { useFirestore } from '@/firebase';
 import { collection, doc, runTransaction, DocumentReference } from 'firebase/firestore';
 import { Investment } from '@/lib/definitions';
+import { isFixedIncomeAsset } from '@/lib/investments-pro';
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 import { AssetSearchCombobox, type AssetSearchResult, type CryptoSearchResult, type StockSearchResult } from './asset-search-combobox';
 
 
 const InvestmentSchema = z.object({
     id: z.string().optional(),
-    assetType: z.enum(['crypto', 'stock', 'fund'], { required_error: 'Debes seleccionar un tipo de activo.' }),
+    assetType: z.enum(['crypto', 'stock', 'fund', 'plazo_fijo', 'billetera_remunerada'], { required_error: 'Debes seleccionar un tipo de activo.' }),
     symbol: z.string().optional(),
     name: z.string().min(1, 'El nombre del activo es requerido'),
     amount: z.coerce.number().positive('La cantidad o valor debe ser un número positivo.'),
@@ -31,8 +32,12 @@ const InvestmentSchema = z.object({
     coinGeckoId: z.string().optional(),
     ratio: z.coerce.number().positive('El ratio debe ser un número positivo.').optional(),
     purchasePrice: z.coerce.number().positive('El precio de compra debe ser un número positivo.').optional().nullable(),
+    tna: z.coerce.number().min(0, 'La TNA no puede ser negativa.').max(1000, 'TNA fuera de rango.').optional().nullable(),
+    maturityDate: z.date().optional().nullable(),
+    targetPrice: z.coerce.number().positive('El precio objetivo debe ser mayor a 0.').optional().nullable(),
+    alertDirection: z.enum(['above', 'below']).optional(),
 }).superRefine((data, ctx) => {
-    if (data.assetType !== 'fund') {
+    if (!isFixedIncomeAsset(data.assetType)) {
         if (!data.id) {
              ctx.addIssue({
                 code: z.ZodIssueCode.custom,
@@ -91,6 +96,10 @@ export function InvestmentForm({ userId, investment, onFormSuccess }: Investment
                 coinGeckoId: investment.coinGeckoId,
                 ratio: investment.ratio || 1,
                 purchasePrice: investment.purchasePrice || null,
+                tna: investment.tna ?? null,
+                maturityDate: investment.maturityDate ? new Date(investment.maturityDate) : null,
+                targetPrice: investment.targetPrice ?? null,
+                alertDirection: investment.alertDirection || 'above',
             });
             setSelectedAsset(initialAsset);
         } else {
@@ -104,6 +113,10 @@ export function InvestmentForm({ userId, investment, onFormSuccess }: Investment
                 coinGeckoId: '',
                 ratio: 1,
                 purchasePrice: null,
+                tna: null,
+                maturityDate: null,
+                targetPrice: null,
+                alertDirection: 'above',
             });
             setSelectedAsset(null);
         }
@@ -133,8 +146,10 @@ export function InvestmentForm({ userId, investment, onFormSuccess }: Investment
         trigger(['id', 'coinGeckoId']);
     }, [assetType, setValue, trigger]);
 
+    const isFixedIncome = isFixedIncomeAsset(assetType);
+
     useEffect(() => {
-        if (!investment) {
+        if (!investment && (assetType === 'crypto' || assetType === 'stock')) {
             handleSelectAsset(null);
         }
     }, [assetType, investment, handleSelectAsset]);
@@ -144,10 +159,12 @@ export function InvestmentForm({ userId, investment, onFormSuccess }: Investment
         setIsLoading(true);
         try {
             const collectionRef = collection(firestore, 'users', userId, 'investments');
+            const fixed = isFixedIncomeAsset(data.assetType);
             
             let newDocId: string;
-            if (data.assetType === 'fund') {
-                newDocId = investment?.id || `fund_${data.name.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
+            if (fixed) {
+                const slug = data.name.toLowerCase().replace(/[^a-z0-9]/g, '-');
+                newDocId = investment?.id || `${data.assetType}_${slug}_${Date.now().toString(36).slice(-4)}`;
             } else if (data.assetType === 'crypto') {
                 if (!data.coinGeckoId) throw new Error("El ID de CoinGecko es requerido para criptomonedas.");
                 newDocId = data.coinGeckoId;
@@ -155,14 +172,27 @@ export function InvestmentForm({ userId, investment, onFormSuccess }: Investment
                 newDocId = (data.symbol || '').toUpperCase();
             }
 
-            const dataToSave = {
-                ...data,
+            const dataToSave: Record<string, unknown> = {
+                assetType: data.assetType,
+                name: data.name,
+                amount: Number(data.amount),
                 id: newDocId,
                 purchaseDate: data.purchaseDate.getTime(),
-                symbol: data.assetType === 'fund' ? '' : data.symbol,
+                symbol: fixed ? '' : (data.symbol || ''),
                 ratio: data.ratio ? Number(data.ratio) : 1,
-                purchasePrice: data.purchasePrice ? Number(data.purchasePrice) : null,
+                purchasePrice: fixed ? null : (data.purchasePrice ? Number(data.purchasePrice) : null),
+                tna: fixed && data.tna !== null && data.tna !== undefined && !Number.isNaN(Number(data.tna))
+                    ? Number(data.tna)
+                    : null,
+                maturityDate: data.assetType === 'plazo_fijo' && data.maturityDate
+                    ? data.maturityDate.getTime()
+                    : null,
+                targetPrice: !fixed && data.targetPrice ? Number(data.targetPrice) : null,
+                alertDirection: !fixed && data.targetPrice ? (data.alertDirection || 'above') : 'above',
             };
+            if (!fixed && data.coinGeckoId) {
+                dataToSave.coinGeckoId = data.coinGeckoId;
+            }
 
             await runTransaction(firestore, async (transaction) => {
                 const newDocRef = doc(collectionRef, newDocId);
@@ -186,11 +216,22 @@ export function InvestmentForm({ userId, investment, onFormSuccess }: Investment
                         (existingData.purchaseDate * existingData.amount + data.purchaseDate.getTime() * data.amount) / newAmount
                     );
 
+                    let weightedPrice = existingData.purchasePrice || null;
+                    const incomingPrice = data.purchasePrice ? Number(data.purchasePrice) : null;
+                    if (incomingPrice && existingData.purchasePrice) {
+                        weightedPrice = Math.round(
+                            ((existingData.purchasePrice * existingData.amount + incomingPrice * data.amount) / newAmount) * 100
+                        ) / 100;
+                    } else if (incomingPrice) {
+                        weightedPrice = incomingPrice;
+                    }
+
                     transaction.update(newDocRef, { 
                         amount: newAmount, 
                         purchaseDate: weightedPurchaseDate,
                         ratio: data.ratio ? Number(data.ratio) : (existingData.ratio || 1),
-                        purchasePrice: data.purchasePrice ? Number(data.purchasePrice) : (existingData.purchasePrice || null)
+                        purchasePrice: weightedPrice,
+                        ...(data.targetPrice ? { targetPrice: Number(data.targetPrice), alertDirection: data.alertDirection || 'above' } : {}),
                     });
 
                 } else { 
@@ -218,31 +259,39 @@ export function InvestmentForm({ userId, investment, onFormSuccess }: Investment
                     <RadioGroup 
                         onValueChange={field.onChange} 
                         value={field.value} 
-                        className="grid grid-cols-3 gap-4"
+                        className="grid grid-cols-2 sm:grid-cols-3 gap-2"
                         disabled={!!investment}
                     >
                         <div>
                             <RadioGroupItem value="crypto" id="crypto" className="peer sr-only" />
-                            <Label htmlFor="crypto" className="flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary [&:has([data-state=checked])]:border-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-70">Criptomoneda</Label>
+                            <Label htmlFor="crypto" className="flex flex-col items-center justify-center rounded-md border-2 border-muted bg-popover p-2.5 text-xs text-center hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-70">Criptomoneda</Label>
                         </div>
                         <div>
                             <RadioGroupItem value="stock" id="stock" className="peer sr-only" />
-                             <Label htmlFor="stock" className="flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary [&:has([data-state=checked])]:border-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-70">Acción</Label>
+                             <Label htmlFor="stock" className="flex flex-col items-center justify-center rounded-md border-2 border-muted bg-popover p-2.5 text-xs text-center hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-70">Acción / CEDEAR</Label>
                         </div>
                         <div>
                             <RadioGroupItem value="fund" id="fund" className="peer sr-only" />
-                             <Label htmlFor="fund" className="flex flex-col items-center justify-between rounded-md border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary [&:has([data-state=checked])]:border-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-70">Fondo/Manual</Label>
+                             <Label htmlFor="fund" className="flex flex-col items-center justify-center rounded-md border-2 border-muted bg-popover p-2.5 text-xs text-center hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-70">FCI / Fondo</Label>
+                        </div>
+                        <div>
+                            <RadioGroupItem value="plazo_fijo" id="plazo_fijo" className="peer sr-only" />
+                             <Label htmlFor="plazo_fijo" className="flex flex-col items-center justify-center rounded-md border-2 border-muted bg-popover p-2.5 text-xs text-center hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-70">Plazo Fijo</Label>
+                        </div>
+                        <div className="col-span-2 sm:col-span-2">
+                            <RadioGroupItem value="billetera_remunerada" id="billetera_remunerada" className="peer sr-only" />
+                             <Label htmlFor="billetera_remunerada" className="flex flex-col items-center justify-center rounded-md border-2 border-muted bg-popover p-2.5 text-xs text-center hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-70">Billetera Remunerada</Label>
                         </div>
                     </RadioGroup>
                 )}
             />
 
-            {assetType !== 'fund' ? (
+            {!isFixedIncome ? (
                 <div className="space-y-4">
                     <div>
                         <Label htmlFor="asset-search">Activo</Label>
                         <AssetSearchCombobox
-                            assetType={assetType}
+                            assetType={assetType === 'crypto' ? 'crypto' : 'stock'}
                             onSelectAsset={handleSelectAsset}
                             disabled={!!investment}
                             key={assetType}
@@ -262,27 +311,96 @@ export function InvestmentForm({ userId, investment, onFormSuccess }: Investment
                     )}
                 </div>
             ) : (
-                <div>
-                    <Label htmlFor="name">Nombre de la Inversión / Fondo</Label>
-                    <Input id="name" placeholder="Ej: Plazo Fijo Banco, FCI Balanz..." {...register('name')} disabled={!!investment} />
-                    {errors.name && <p className="text-sm text-destructive">{errors.name.message}</p>}
+                <div className="space-y-3">
+                    <div>
+                        <Label htmlFor="name">Nombre de la Inversión / Instrumento</Label>
+                        <Input
+                            id="name"
+                            placeholder={
+                                assetType === 'plazo_fijo'
+                                    ? 'Ej: Plazo Fijo Banco Galicia'
+                                    : assetType === 'billetera_remunerada'
+                                      ? 'Ej: Mercado Pago / Personal Pay'
+                                      : 'Ej: FCI Balanz Money Market'
+                            }
+                            {...register('name')}
+                            disabled={!!investment}
+                        />
+                        {errors.name && <p className="text-sm text-destructive">{errors.name.message}</p>}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <Label htmlFor="tna">TNA % Anual (Opcional)</Label>
+                            <Input id="tna" type="number" step="0.1" placeholder="Ej: 36.5" {...register('tna')} />
+                            {errors.tna && <p className="text-xs text-destructive">{errors.tna.message}</p>}
+                        </div>
+                        {assetType === 'plazo_fijo' && (
+                            <div>
+                                <Label>Vencimiento (Opcional)</Label>
+                                <Controller
+                                    name="maturityDate"
+                                    control={control}
+                                    render={({ field }) => (
+                                        <Popover modal={true}>
+                                            <PopoverTrigger asChild>
+                                                <Button type="button" variant="outline" className={cn("w-full justify-start text-left font-normal", !field.value && "text-muted-foreground")}>
+                                                    <CalendarIcon className="mr-2 h-4 w-4" />
+                                                    {field.value ? format(field.value, "dd/MM/yyyy", { locale: es }) : <span>Elegir fecha</span>}
+                                                </Button>
+                                            </PopoverTrigger>
+                                            <PopoverContent className="w-auto p-0">
+                                                <Calendar mode="single" selected={field.value || undefined} onSelect={field.onChange} initialFocus locale={es} />
+                                            </PopoverContent>
+                                        </Popover>
+                                    )}
+                                />
+                            </div>
+                        )}
+                    </div>
                 </div>
             )}
             
             <div>
-                <Label htmlFor="amount">{assetType === 'fund' ? 'Valor Total ($)' : 'Cantidad'}</Label>
-                <Input id="amount" type="number" step="any" placeholder={assetType === 'fund' ? 'Ej: 500000' : 'Ej: 0.5'} {...register('amount')} />
+                <Label htmlFor="amount">{isFixedIncome ? 'Capital Invertido ($ ARS)' : 'Cantidad'}</Label>
+                <Input id="amount" type="number" step="any" placeholder={isFixedIncome ? 'Ej: 500000' : 'Ej: 0.5'} {...register('amount')} />
                  {errors.amount && <p className="text-sm text-destructive">{errors.amount.message}</p>}
             </div>
 
-            {assetType !== 'fund' && (
-                <div>
-                    <Label htmlFor="purchasePrice">Precio de Compra Unitario (Opcional, en ARS)</Label>
-                    <Input id="purchasePrice" type="number" step="any" placeholder="Ej: 9297.75" {...register('purchasePrice')} />
-                    <p className="text-xs text-muted-foreground mt-1">
-                        Ingresa el precio por unidad pagado en pesos. Si lo dejas vacío, se usará el precio de mercado histórico.
-                    </p>
-                    {errors.purchasePrice && <p className="text-sm text-destructive">{errors.purchasePrice.message}</p>}
+            {!isFixedIncome && (
+                <div className="space-y-3">
+                    <div>
+                        <Label htmlFor="purchasePrice">Precio de Compra Unitario (Opcional, en ARS)</Label>
+                        <Input id="purchasePrice" type="number" step="any" placeholder="Ej: 9297.75" {...register('purchasePrice')} />
+                        <p className="text-xs text-muted-foreground mt-1">
+                            Ingresa el precio por unidad pagado en pesos. Si lo dejas vacío, se usará el precio de mercado histórico.
+                        </p>
+                        {errors.purchasePrice && <p className="text-sm text-destructive">{errors.purchasePrice.message}</p>}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border bg-muted/30 p-3">
+                        <div>
+                            <Label htmlFor="targetPrice" className="text-xs">Precio Objetivo (Alerta)</Label>
+                            <Input id="targetPrice" type="number" step="any" placeholder="Ej: 95000" {...register('targetPrice')} className="h-8 text-xs mt-1 bg-background" />
+                            {errors.targetPrice && <p className="text-xs text-destructive">{errors.targetPrice.message}</p>}
+                        </div>
+                        <div>
+                            <Label htmlFor="alertDirection" className="text-xs">Condición</Label>
+                            <Controller
+                                name="alertDirection"
+                                control={control}
+                                render={({ field }) => (
+                                    <select
+                                        id="alertDirection"
+                                        value={field.value || 'above'}
+                                        onChange={(e) => field.onChange(e.target.value)}
+                                        className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs mt-1"
+                                    >
+                                        <option value="above">Avisar al superar</option>
+                                        <option value="below">Avisar al bajar de</option>
+                                    </select>
+                                )}
+                            />
+                        </div>
+                    </div>
                 </div>
             )}
 

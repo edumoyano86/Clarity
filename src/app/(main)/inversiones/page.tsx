@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect, useMemo } from 'react';
 import { useFirestore, useUser, useMemoFirebase } from "@/firebase";
-import { Investment, PriceData, PortfolioDataPoint, PriceHistory } from "@/lib/definitions";
+import { Investment, InvestmentDividend, InvestmentTrade, PriceData, PortfolioDataPoint, PriceHistory } from "@/lib/definitions";
 import { InvestmentsManager } from "@/components/inversiones/investments-manager";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { Loader2 } from "lucide-react";
@@ -11,6 +11,7 @@ import { getCryptoPrices } from '@/ai/flows/crypto-prices';
 import { getStockPrices } from '@/ai/flows/stock-prices';
 import { useToast } from '@/hooks/use-toast';
 import { useUserPreferences } from '@/context/user-preferences-context';
+import { calculateTnaAccrual, isFixedIncomeAsset } from '@/lib/investments-pro';
 import { subDays, startOfDay, getUnixTime, isAfter, differenceInDays, addDays, min } from 'date-fns';
 
 export type PortfolioPeriod = 7 | 30 | 90;
@@ -23,6 +24,8 @@ export default function InversionesPage() {
 
     // Raw data from Firestore
     const [investments, setInvestments] = useState<Investment[]>([]);
+    const [trades, setTrades] = useState<InvestmentTrade[]>([]);
+    const [dividends, setDividends] = useState<InvestmentDividend[]>([]);
     const [loadingInvestments, setLoadingInvestments] = useState(true);
     
     // Derived state from processing
@@ -65,6 +68,46 @@ export default function InversionesPage() {
         );
         return () => unsub();
     }, [investmentsQuery, toast]);
+
+    const tradesQuery = useMemoFirebase(() => {
+        if (!firestore || !user) return null;
+        return query(collection(firestore, 'users', user.uid, 'investmentTrades'), orderBy('date', 'desc'));
+    }, [firestore, user]);
+
+    useEffect(() => {
+        if (!tradesQuery) {
+            setTrades([]);
+            return;
+        }
+        const unsub = onSnapshot(
+            tradesQuery,
+            (snap) => {
+                setTrades(snap.docs.map((d) => ({ ...(d.data() as Omit<InvestmentTrade, 'id'>), id: d.id })));
+            },
+            () => {}
+        );
+        return () => unsub();
+    }, [tradesQuery]);
+
+    const dividendsQuery = useMemoFirebase(() => {
+        if (!firestore || !user) return null;
+        return query(collection(firestore, 'users', user.uid, 'investmentDividends'), orderBy('date', 'desc'));
+    }, [firestore, user]);
+
+    useEffect(() => {
+        if (!dividendsQuery) {
+            setDividends([]);
+            return;
+        }
+        const unsub = onSnapshot(
+            dividendsQuery,
+            (snap) => {
+                setDividends(snap.docs.map((d) => ({ ...(d.data() as Omit<InvestmentDividend, 'id'>), id: d.id })));
+            },
+            () => {}
+        );
+        return () => unsub();
+    }, [dividendsQuery]);
     
     // Effect 2: Fetch all remote data (prices, history) when the list of investments changes.
     useEffect(() => {
@@ -259,9 +302,16 @@ export default function InversionesPage() {
 
         // 1. Calculate Total Value
         let newTotalValue = 0;
+        const nowMs = Date.now();
         investments.forEach(inv => {
-            if (inv.assetType === 'fund') {
-                newTotalValue += inv.amount;
+            if (isFixedIncomeAsset(inv.assetType)) {
+                newTotalValue += calculateTnaAccrual(
+                    inv.amount,
+                    inv.tna,
+                    inv.purchaseDate,
+                    nowMs,
+                    inv.maturityDate
+                ).currentValue;
             } else {
                 const priceKey = inv.assetType === 'crypto' ? inv.coinGeckoId : inv.symbol;
                 const ratio = inv.ratio || 1;
@@ -291,8 +341,14 @@ export default function InversionesPage() {
                     return;
                 }
                 
-                if (inv.assetType === 'fund') {
-                    dailyTotal += inv.amount;
+                if (isFixedIncomeAsset(inv.assetType)) {
+                    dailyTotal += calculateTnaAccrual(
+                        inv.amount,
+                        inv.tna,
+                        inv.purchaseDate,
+                        currentDate.getTime(),
+                        inv.maturityDate
+                    ).currentValue;
                     assetsWithValue++;
                     return;
                 }
@@ -352,6 +408,8 @@ export default function InversionesPage() {
         isLoading={isLoading}
         currentPrices={currentPrices}
         priceHistory={priceHistory}
+        trades={trades}
+        dividends={dividends}
         period={period}
         setPeriod={setPeriod}
     />;

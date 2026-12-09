@@ -43,6 +43,7 @@ import { Investment, WalletAccount, Transaction, PriceData } from '@/lib/definit
 import { getCryptoPrices } from '@/ai/flows/crypto-prices';
 import { getStockPrices } from '@/ai/flows/stock-prices';
 import { useUserPreferences } from '@/context/user-preferences-context';
+import { calculateTnaAccrual, isFixedIncomeAsset } from '@/lib/investments-pro';
 
 export interface AssetHoldingDetail {
   id: string;
@@ -226,8 +227,14 @@ export default function SimuladorFirePage() {
         let valARS = 0;
         const profile = getAssetFinancialProfile(inv.name, inv.symbol || '', inv.assetType);
 
-        if (inv.assetType === 'fund') {
-          valARS = inv.amount || 0;
+        if (isFixedIncomeAsset(inv.assetType)) {
+          valARS = calculateTnaAccrual(
+            inv.amount || 0,
+            inv.tna,
+            inv.purchaseDate,
+            Date.now(),
+            inv.maturityDate
+          ).currentValue;
           fundsValARS += valARS;
         } else if (inv.assetType === 'crypto') {
           const priceKey = inv.coinGeckoId || '';
@@ -255,7 +262,7 @@ export default function SimuladorFirePage() {
             id: inv.id,
             name: inv.name,
             symbol: inv.symbol || inv.name,
-            assetType: inv.assetType,
+            assetType: inv.assetType === 'crypto' ? 'crypto' : inv.assetType === 'stock' ? 'stock' : 'fund',
             amount: inv.amount,
             currentValueARS: Math.round(valARS),
             currentValueUSD: Math.round((valARS / rate) * 10) / 10,

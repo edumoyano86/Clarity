@@ -22,6 +22,8 @@ import {
   Languages,
   FileText,
   Loader2,
+  Wand2,
+  ShoppingCart,
 } from 'lucide-react';
 import {
   extractArticleDetails,
@@ -36,13 +38,21 @@ import {
 import { fetchWithFirebaseAuth } from '@/lib/sentinel/authFetch';
 import { estimateReadingTimeMinutes, looksLikeEnglishText } from '@/lib/sentinel/textUtils';
 import type { FeedItem } from '@/lib/sentinel/types';
+import {
+  PastryAiAdapterPanel,
+  PastryShoppingToClarityPanel,
+  PastryStepsKitchenMode,
+} from './PastryKitchenPanel';
 
 export interface ReaderModalProps {
   item: FeedItem | null;
   isOpen: boolean;
   onClose: () => void;
   isSaved: boolean;
+  savedNotes?: string;
   onToggleSave?: (item: FeedItem) => void;
+  onSaveBakingNotes?: (item: FeedItem, notes: string) => Promise<void>;
+  onReadingSignal?: (item: FeedItem, dwellMs: number) => void;
 }
 
 export function ReaderModal({
@@ -50,13 +60,22 @@ export function ReaderModal({
   isOpen,
   onClose,
   isSaved,
+  savedNotes,
   onToggleSave,
+  onSaveBakingNotes,
+  onReadingSignal,
 }: ReaderModalProps) {
   const [details, setDetails] = useState<ExtractedArticleDetails | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'ingredients' | 'steps'>('ingredients');
+  const [activeTab, setActiveTab] = useState<'ingredients' | 'steps' | 'adapt' | 'shopping'>('ingredients');
   const [checkedIngredients, setCheckedIngredients] = useState<Record<number, boolean>>({});
+  const [adaptedIngredientsOverride, setAdaptedIngredientsOverride] = useState<string[] | null>(null);
   const [copiedToast, setCopiedToast] = useState(false);
+  const openedAtRef = React.useRef<number>(0);
+  const onReadingSignalRef = React.useRef(onReadingSignal);
+  useEffect(() => {
+    onReadingSignalRef.current = onReadingSignal;
+  }, [onReadingSignal]);
 
   const [isScalerOpen, setIsScalerOpen] = useState(true);
   const [scalerMode, setScalerMode] = useState<'mold' | 'servings' | 'quick'>('mold');
@@ -91,6 +110,7 @@ export function ReaderModal({
       setDetails(null);
       setIsScalerOpen(false);
       setActiveFactorType('none');
+      setAdaptedIngredientsOverride(null);
       setSummaryData(null);
       setTranslatedData(null);
       setShowTranslation(false);
@@ -99,9 +119,11 @@ export function ReaderModal({
     }
 
     let isMounted = true;
+    openedAtRef.current = Date.now();
     setLoading(true);
     setActiveTab('ingredients');
     setCheckedIngredients({});
+    setAdaptedIngredientsOverride(null);
     setIsScalerOpen(Boolean(isRecipe));
     setActiveFactorType('none');
     setSummaryData(null);
@@ -125,8 +147,13 @@ export function ReaderModal({
 
     return () => {
       isMounted = false;
+      if (item && openedAtRef.current > 0) {
+        const dwellMs = Date.now() - openedAtRef.current;
+        openedAtRef.current = 0;
+        onReadingSignalRef.current?.(item, dwellMs);
+      }
     };
-  }, [isOpen, targetUrl, isRecipe]);
+  }, [isOpen, targetUrl, isRecipe, item]);
 
   const activeFactor = useMemo(() => {
     if (activeFactorType === 'mold') {
@@ -144,11 +171,13 @@ export function ReaderModal({
     return 1.0;
   }, [activeFactorType, originPanId, destPanId, baseServings, targetServings, quickMultiplier]);
 
-  const displayIngredients = useMemo(() => {
+  const baseDisplayIngredients = useMemo(() => {
     if (!details?.ingredients || details.ingredients.length === 0) return [];
     if (activeFactor === 1.0) return details.ingredients;
     return scaleIngredientsList(details.ingredients, activeFactor);
   }, [details?.ingredients, activeFactor]);
+
+  const displayIngredients = adaptedIngredientsOverride || baseDisplayIngredients;
 
   const articleParagraphs = useMemo(() => {
     const extracted = details?.steps && details.steps.length > 0 ? details.steps : [];
@@ -428,31 +457,57 @@ export function ReaderModal({
 
           {isRecipe && (
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-900/80 border border-white/5">
+              <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-zinc-900/80 border border-white/5">
                 <button
                   type="button"
                   onClick={() => setActiveTab('ingredients')}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 ${
+                  className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
                     activeTab === 'ingredients'
                       ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  <ChefHat className="w-4 h-4" />
-                  <span>Ingredientes ({details?.ingredients?.length || 'Lista'})</span>
+                  <ChefHat className="w-3.5 h-3.5" />
+                  <span>Ingredientes ({displayIngredients.length || 'Lista'})</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setActiveTab('steps')}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 ${
+                  className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
                     activeTab === 'steps'
                       ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  <BookOpen className="w-4 h-4" />
-                  <span>Paso a Paso ({details?.steps?.length || 'Guía'})</span>
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Cocina / Pasos ({articleParagraphs.list.length || 'Guía'})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('adapt')}
+                  className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    activeTab === 'adapt'
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>Adaptar IA</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('shopping')}
+                  className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    activeTab === 'shopping'
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <ShoppingCart className="w-3.5 h-3.5" />
+                  <span>Compras → Clarity</span>
                 </button>
               </div>
 
@@ -785,44 +840,40 @@ export function ReaderModal({
               )}
 
               {isRecipe && activeTab === 'steps' && (
-                <div className="space-y-3.5">
-                  {articleParagraphs.list.length > 0 ? (
-                    <>
-                      {articleParagraphs.fromRssFallback && (
-                        <div className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300 font-medium">
-                          Vista previa del feed RSS{details?.blockedReason ? ` · ${details.blockedReason}` : ''}
-                        </div>
-                      )}
-                      {articleParagraphs.list.map((step: string, idx: number) => (
-                        <div
-                          key={idx}
-                          className="p-4 rounded-2xl bg-zinc-900/70 border border-white/5 space-y-1.5 transition-all hover:border-amber-500/20"
-                        >
-                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400">
-                            Paso {idx + 1}
-                          </span>
-                          <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">{step}</p>
-                        </div>
-                      ))}
-                    </>
-                  ) : (
-                    <div className="p-6 rounded-2xl bg-zinc-900/60 border border-white/5 text-center text-xs text-zinc-400 space-y-2.5">
-                      {details?.blockedReason && (
-                        <p className="text-amber-300/90 font-medium">{details.blockedReason}</p>
-                      )}
-                      <p>{item.description || 'Instrucciones disponibles en la fuente original.'}</p>
-                      <a
-                        href={targetUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-amber-400 font-semibold hover:underline"
-                      >
-                        <span>Ver pasos detallados en {item.source_name}</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    </div>
-                  )}
-                </div>
+                <PastryStepsKitchenMode
+                  steps={articleParagraphs.list}
+                  fallbackDescription={item.description}
+                  sourceUrl={targetUrl}
+                  sourceName={item.source_name}
+                  blockedReason={details?.blockedReason}
+                  fromRssFallback={articleParagraphs.fromRssFallback}
+                />
+              )}
+
+              {isRecipe && activeTab === 'adapt' && (
+                <PastryAiAdapterPanel
+                  item={item}
+                  ingredients={displayIngredients}
+                  savedNotes={savedNotes ?? item.notes}
+                  hasAdaptedOverride={Boolean(adaptedIngredientsOverride)}
+                  onApplyAdaptedIngredients={(next) => {
+                    setAdaptedIngredientsOverride(next);
+                    setActiveTab('ingredients');
+                  }}
+                  onResetAdaptedIngredients={() => setAdaptedIngredientsOverride(null)}
+                  onSaveBakingNotes={async (target, formattedNotes) => {
+                    if (onSaveBakingNotes) {
+                      await onSaveBakingNotes(target, formattedNotes);
+                    }
+                  }}
+                />
+              )}
+
+              {isRecipe && activeTab === 'shopping' && (
+                <PastryShoppingToClarityPanel
+                  recipeTitle={item.title}
+                  ingredients={displayIngredients}
+                />
               )}
 
               {!isRecipe && (

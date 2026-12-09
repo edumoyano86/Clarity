@@ -36,7 +36,13 @@ export function getAssetNativeCurrency(
   investment: Pick<Investment, 'assetType' | 'ratio' | 'symbol'>
 ): AssetNativeCurrency {
   if (investment.assetType === 'crypto') return 'USD';
-  if (investment.assetType === 'fund') return 'ARS';
+  if (
+    investment.assetType === 'fund' ||
+    investment.assetType === 'plazo_fijo' ||
+    investment.assetType === 'billetera_remunerada'
+  ) {
+    return 'ARS';
+  }
   const symbolUpper = (investment.symbol || '').trim().toUpperCase();
   if ((investment.ratio && investment.ratio > 1) || symbolUpper.endsWith('.BA')) {
     return 'ARS';

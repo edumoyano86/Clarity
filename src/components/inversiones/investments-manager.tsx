@@ -1,12 +1,15 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHeader, TableRow, TableHead } from "@/components/ui/table";
-import { Investment, PriceData, PortfolioDataPoint, PriceHistory } from "@/lib/definitions";
+import { Badge } from "@/components/ui/badge";
+import { Investment, InvestmentDividend, InvestmentTrade, PriceData, PortfolioDataPoint, PriceHistory } from "@/lib/definitions";
 import { ManagerPage } from '../shared/manager-page';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import { InvestmentForm } from './investment-form';
+import { InvestmentsProPanels } from './investments-pro-panels';
+import { PortfolioNewsRadar } from './portfolio-news-radar';
 import { Button } from '../ui/button';
 import { Edit, Trash2, TrendingUp, TrendingDown, Loader2, DollarSign, AlertCircle, Info, Plus, Minus } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../ui/alert-dialog';
@@ -22,6 +25,7 @@ import { Input } from '../ui/input';
 import { updateDoc } from 'firebase/firestore';
 import { useUserPreferences } from '@/context/user-preferences-context';
 import { formatMoney, getAssetNativeCurrency, type PortfolioCurrencyMode } from '@/lib/currency';
+import { calculateTnaAccrual, isFixedIncomeAsset } from '@/lib/investments-pro';
 
 
 interface InvestmentsManagerProps {
@@ -32,6 +36,8 @@ interface InvestmentsManagerProps {
     isLoading: boolean;
     currentPrices: PriceData;
     priceHistory: PriceHistory;
+    trades?: InvestmentTrade[];
+    dividends?: InvestmentDividend[];
     period: PortfolioPeriod;
     setPeriod: (period: PortfolioPeriod) => void;
 }
@@ -44,6 +50,8 @@ export function InvestmentsManager({
     isLoading,
     currentPrices,
     priceHistory,
+    trades = [],
+    dividends = [],
     period, 
     setPeriod,
 }: InvestmentsManagerProps) {
@@ -148,16 +156,16 @@ export function InvestmentsManager({
             let aValue = 0;
             let bValue = 0;
 
-            if (a.assetType === 'fund') {
-                aValue = a.amount;
+            if (isFixedIncomeAsset(a.assetType)) {
+                aValue = calculateTnaAccrual(a.amount, a.tna, a.purchaseDate, Date.now(), a.maturityDate).currentValue;
             } else {
                 const priceKeyA = a.assetType === 'crypto' ? a.coinGeckoId : a.symbol;
                 const ratioA = a.ratio || 1;
                 aValue = (a.amount * ((priceKeyA && currentPrices[priceKeyA]?.price) || 0)) / ratioA;
             }
 
-            if (b.assetType === 'fund') {
-                bValue = b.amount;
+            if (isFixedIncomeAsset(b.assetType)) {
+                bValue = calculateTnaAccrual(b.amount, b.tna, b.purchaseDate, Date.now(), b.maturityDate).currentValue;
             } else {
                 const priceKeyB = b.assetType === 'crypto' ? b.coinGeckoId : b.symbol;
                 const ratioB = b.ratio || 1;
@@ -169,25 +177,58 @@ export function InvestmentsManager({
     }, [investments, currentPrices]);
 
     const renderPortfolioRow = (investment: Investment) => {
-        if (investment.assetType === 'fund') {
-            const fundVal = formatNativeAsset(investment.amount, investment, currencyMode);
+        if (isFixedIncomeAsset(investment.assetType)) {
+            const accrual = calculateTnaAccrual(
+                investment.amount,
+                investment.tna,
+                investment.purchaseDate,
+                Date.now(),
+                investment.maturityDate
+            );
+            const principalVal = formatNativeAsset(investment.amount, investment, currencyMode);
+            const currentVal = formatNativeAsset(accrual.currentValue, investment, currencyMode);
+            const interestVal = formatNativeAsset(accrual.accruedInterest, investment, currencyMode);
+            const typeLabel =
+                investment.assetType === 'plazo_fijo'
+                    ? 'Plazo Fijo'
+                    : investment.assetType === 'billetera_remunerada'
+                      ? 'Billetera Remunerada'
+                      : 'FCI / Fondo';
             return (
                 <TableRow key={investment.id}>
                     <TableCell>
-                        <div className='font-medium'>{investment.name}</div>
-                        <div className='text-sm text-muted-foreground'>Fondo / Manual (ARS)</div>
+                        <div className='font-medium flex items-center gap-1.5 flex-wrap'>
+                            <span>{investment.name}</span>
+                            {investment.tna ? (
+                                <Badge variant="secondary" className="text-[10px]">
+                                    TNA {investment.tna}%
+                                </Badge>
+                            ) : null}
+                        </div>
+                        <div className='text-xs text-muted-foreground'>
+                            {typeLabel} (ARS)
+                            {accrual.daysToMaturity !== null
+                                ? ` · ${accrual.daysToMaturity > 0 ? `Vence en ${accrual.daysToMaturity}d` : 'Vencido'}`
+                                : ''}
+                        </div>
                     </TableCell>
                     <TableCell>-</TableCell>
-                    <TableCell>-</TableCell>
-                    <TableCell>-</TableCell>
+                    <TableCell>{investment.tna ? `${investment.tna}% TNA` : '-'}</TableCell>
+                    <TableCell>{principalVal.primary}</TableCell>
                     <TableCell>
-                        <div>{fundVal.primary}</div>
-                        {fundVal.secondary && (
-                            <div className='text-[11px] text-muted-foreground'>≈ {fundVal.secondary}</div>
+                        <div>{currentVal.primary}</div>
+                        {currentVal.secondary && (
+                            <div className='text-[11px] text-muted-foreground'>≈ {currentVal.secondary}</div>
                         )}
                     </TableCell>
                     <TableCell>
-                        <span className="text-muted-foreground">N/A</span>
+                        {accrual.accruedInterest > 0 ? (
+                            <span className="text-emerald-600 font-medium text-xs">
+                                +{interestVal.primary} ({accrual.daysElapsed}d)
+                            </span>
+                        ) : (
+                            <span className="text-muted-foreground">N/A</span>
+                        )}
                     </TableCell>
                     <TableCell className='text-right space-x-0'>
                         <Button variant="ghost" size="icon" onClick={() => handleOpenAdjust(investment)} title="Ajustar Balance">
@@ -342,6 +383,14 @@ export function InvestmentsManager({
                         showInArs={chartShowInArs}
                         dollarRate={dollarRate}
                     />
+                    <InvestmentsProPanels
+                        userId={userId}
+                        investments={investments}
+                        currentPrices={currentPrices}
+                        priceHistory={priceHistory}
+                        trades={trades}
+                        dividends={dividends}
+                    />
                     <Card>
                         <CardHeader>
                             <div className='flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3'>
@@ -416,6 +465,7 @@ export function InvestmentsManager({
                             </Table>
                         </CardContent>
                     </Card>
+                    <PortfolioNewsRadar investments={investments} />
                 </div>
             </ManagerPage>
 

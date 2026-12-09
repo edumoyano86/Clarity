@@ -14,9 +14,12 @@ import {
 import type {
   FeedItem,
   FollowedCreator,
+  ImplicitReadSignal,
   SpeedDialItem,
+  TastePreferences,
   VaultPreferences,
 } from './types';
+import { DEFAULT_TASTE_PREFERENCES } from './recommendationEngine';
 import {
   DEFAULT_VAULT_SECURITY,
   sanitizeVaultSecurityConfig,
@@ -295,6 +298,7 @@ export interface SentinelUserSettings {
   speedDials: SpeedDialItem[];
   followedCreators: FollowedCreator[];
   vaultSecurity: VaultSecurityConfig;
+  tastePreferences: TastePreferences;
 }
 
 export function sanitizeVaultPreferences(
@@ -327,6 +331,7 @@ export async function loadSentinelUserSettings(
   const dialKey = scopedKey('sentinel_speed_dials', ctx.uid);
   const followKey = scopedKey('sentinel_followed_creators', ctx.uid);
   const secKey = scopedKey('sentinel_vault_security', ctx.uid);
+  const tasteKey = scopedKey('sentinel_taste_prefs', ctx.uid);
 
   const localPrefs = sanitizeVaultPreferences(
     readLocalJson<VaultPreferences>(prefKey) ??
@@ -346,6 +351,10 @@ export async function loadSentinelUserSettings(
       (!ctx.uid ? readLocalJson<VaultSecurityConfig>('sentinel_vault_security') : null) ??
       DEFAULT_VAULT_SECURITY
   );
+  const localTaste: TastePreferences = {
+    ...DEFAULT_TASTE_PREFERENCES,
+    ...(readLocalJson<TastePreferences>(tasteKey) || {}),
+  };
 
   if (!ctx.firestore || !ctx.uid) {
     return {
@@ -353,6 +362,7 @@ export async function loadSentinelUserSettings(
       speedDials: localDials,
       followedCreators: localFollows,
       vaultSecurity: localSecurity,
+      tastePreferences: localTaste,
     };
   }
 
@@ -368,7 +378,10 @@ export async function loadSentinelUserSettings(
       ? (prefsSnap.data() as Partial<SentinelUserSettings>)
       : {};
     const settingsData = settingsSnap.exists()
-      ? (settingsSnap.data() as { vaultSecurity?: Partial<VaultSecurityConfig> })
+      ? (settingsSnap.data() as {
+          vaultSecurity?: Partial<VaultSecurityConfig>;
+          tastePreferences?: Partial<TastePreferences>;
+        })
       : {};
 
     const vaultPreferences = sanitizeVaultPreferences(prefsData.vaultPreferences || localPrefs);
@@ -377,13 +390,26 @@ export async function loadSentinelUserSettings(
       ? prefsData.followedCreators
       : localFollows;
     const vaultSecurity = sanitizeVaultSecurityConfig(settingsData.vaultSecurity || localSecurity);
+    const tastePreferences: TastePreferences = {
+      feedback: Array.isArray(settingsData.tastePreferences?.feedback)
+        ? settingsData.tastePreferences!.feedback!
+        : localTaste.feedback,
+      mutedSources: Array.isArray(settingsData.tastePreferences?.mutedSources)
+        ? settingsData.tastePreferences!.mutedSources!
+        : localTaste.mutedSources,
+      mutedTopics: Array.isArray(settingsData.tastePreferences?.mutedTopics)
+        ? settingsData.tastePreferences!.mutedTopics!
+        : localTaste.mutedTopics,
+      updated_at: settingsData.tastePreferences?.updated_at,
+    };
 
     writeLocalJson(prefKey, vaultPreferences);
     writeLocalJson(dialKey, speedDials);
     writeLocalJson(followKey, followedCreators);
     writeLocalJson(secKey, vaultSecurity);
+    writeLocalJson(tasteKey, tastePreferences);
 
-    return { vaultPreferences, speedDials, followedCreators, vaultSecurity };
+    return { vaultPreferences, speedDials, followedCreators, vaultSecurity, tastePreferences };
   } catch (err) {
     console.warn('Error leyendo preferencias de Sentinel en Firestore:', err);
   }
@@ -393,6 +419,7 @@ export async function loadSentinelUserSettings(
     speedDials: localDials,
     followedCreators: localFollows,
     vaultSecurity: localSecurity,
+    tastePreferences: localTaste,
   };
 }
 
@@ -481,4 +508,49 @@ export async function saveFollowedCreators(
       console.warn('Error guardando canales seguidos en Firestore:', err);
     }
   }
+}
+
+export async function saveTastePreferences(
+  prefs: TastePreferences,
+  ctx: SentinelStorageContext = {}
+): Promise<TastePreferences> {
+  const sanitized: TastePreferences = {
+    feedback: (prefs.feedback || []).slice(0, 80),
+    mutedSources: Array.from(new Set((prefs.mutedSources || []).map((s) => s.trim()).filter(Boolean))).slice(0, 60),
+    mutedTopics: Array.from(new Set((prefs.mutedTopics || []).map((t) => t.trim()).filter(Boolean))).slice(0, 60),
+    updated_at: new Date().toISOString(),
+  };
+  writeLocalJson(scopedKey('sentinel_taste_prefs', ctx.uid), sanitized);
+  if (ctx.firestore && ctx.uid) {
+    try {
+      await setDoc(
+        doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'settings'),
+        {
+          tastePreferences: sanitized,
+          updated_at: sanitized.updated_at,
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Error guardando gustos Para Ti en Firestore:', err);
+    }
+  }
+  return sanitized;
+}
+
+export function loadImplicitReadSignals(uid?: string | null): ImplicitReadSignal[] {
+  return readLocalJson<ImplicitReadSignal[]>(scopedKey('sentinel_implicit_reads', uid)) || [];
+}
+
+export function recordImplicitReadSignal(
+  signal: ImplicitReadSignal,
+  uid?: string | null
+): ImplicitReadSignal[] {
+  if (!signal || (signal.dwellMs || 0) < 8000) {
+    return loadImplicitReadSignals(uid);
+  }
+  const current = loadImplicitReadSignals(uid);
+  const next = [signal, ...current].slice(0, 80);
+  writeLocalJson(scopedKey('sentinel_implicit_reads', uid), next);
+  return next;
 }
