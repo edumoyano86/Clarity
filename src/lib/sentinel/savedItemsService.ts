@@ -17,6 +17,11 @@ import type {
   SpeedDialItem,
   VaultPreferences,
 } from './types';
+import {
+  DEFAULT_VAULT_SECURITY,
+  sanitizeVaultSecurityConfig,
+  type VaultSecurityConfig,
+} from './vaultSecurity';
 
 export interface SentinelStorageContext {
   uid?: string | null;
@@ -289,6 +294,7 @@ export interface SentinelUserSettings {
   vaultPreferences: VaultPreferences;
   speedDials: SpeedDialItem[];
   followedCreators: FollowedCreator[];
+  vaultSecurity: VaultSecurityConfig;
 }
 
 export function sanitizeVaultPreferences(
@@ -320,6 +326,7 @@ export async function loadSentinelUserSettings(
   const prefKey = scopedKey('sentinel_vault_preferences', ctx.uid);
   const dialKey = scopedKey('sentinel_speed_dials', ctx.uid);
   const followKey = scopedKey('sentinel_followed_creators', ctx.uid);
+  const secKey = scopedKey('sentinel_vault_security', ctx.uid);
 
   const localPrefs = sanitizeVaultPreferences(
     readLocalJson<VaultPreferences>(prefKey) ??
@@ -334,30 +341,49 @@ export async function loadSentinelUserSettings(
     readLocalJson<FollowedCreator[]>(followKey) ??
     (!ctx.uid ? readLocalJson<FollowedCreator[]>('sentinel_followed_creators') : null) ??
     [];
+  const localSecurity = sanitizeVaultSecurityConfig(
+    readLocalJson<VaultSecurityConfig>(secKey) ??
+      (!ctx.uid ? readLocalJson<VaultSecurityConfig>('sentinel_vault_security') : null) ??
+      DEFAULT_VAULT_SECURITY
+  );
 
   if (!ctx.firestore || !ctx.uid) {
     return {
       vaultPreferences: localPrefs,
       speedDials: localDials,
       followedCreators: localFollows,
+      vaultSecurity: localSecurity,
     };
   }
 
   try {
-    const docRef = doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'preferences');
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      const data = snap.data() as Partial<SentinelUserSettings>;
-      const vaultPreferences = sanitizeVaultPreferences(data.vaultPreferences || localPrefs);
-      const speedDials = Array.isArray(data.speedDials) ? data.speedDials : localDials;
-      const followedCreators = Array.isArray(data.followedCreators)
-        ? data.followedCreators
-        : localFollows;
-      writeLocalJson(prefKey, vaultPreferences);
-      writeLocalJson(dialKey, speedDials);
-      writeLocalJson(followKey, followedCreators);
-      return { vaultPreferences, speedDials, followedCreators };
-    }
+    const prefsRef = doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'preferences');
+    const settingsRef = doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'settings');
+    const [prefsSnap, settingsSnap] = await Promise.all([
+      getDoc(prefsRef),
+      getDoc(settingsRef),
+    ]);
+
+    const prefsData = prefsSnap.exists()
+      ? (prefsSnap.data() as Partial<SentinelUserSettings>)
+      : {};
+    const settingsData = settingsSnap.exists()
+      ? (settingsSnap.data() as { vaultSecurity?: Partial<VaultSecurityConfig> })
+      : {};
+
+    const vaultPreferences = sanitizeVaultPreferences(prefsData.vaultPreferences || localPrefs);
+    const speedDials = Array.isArray(prefsData.speedDials) ? prefsData.speedDials : localDials;
+    const followedCreators = Array.isArray(prefsData.followedCreators)
+      ? prefsData.followedCreators
+      : localFollows;
+    const vaultSecurity = sanitizeVaultSecurityConfig(settingsData.vaultSecurity || localSecurity);
+
+    writeLocalJson(prefKey, vaultPreferences);
+    writeLocalJson(dialKey, speedDials);
+    writeLocalJson(followKey, followedCreators);
+    writeLocalJson(secKey, vaultSecurity);
+
+    return { vaultPreferences, speedDials, followedCreators, vaultSecurity };
   } catch (err) {
     console.warn('Error leyendo preferencias de Sentinel en Firestore:', err);
   }
@@ -366,7 +392,35 @@ export async function loadSentinelUserSettings(
     vaultPreferences: localPrefs,
     speedDials: localDials,
     followedCreators: localFollows,
+    vaultSecurity: localSecurity,
   };
+}
+
+export async function saveVaultSecurityConfig(
+  config: VaultSecurityConfig,
+  ctx: SentinelStorageContext = {}
+): Promise<VaultSecurityConfig> {
+  const sanitized = sanitizeVaultSecurityConfig({
+    ...config,
+    updatedAt: new Date().toISOString(),
+  });
+  writeLocalJson(scopedKey('sentinel_vault_security', ctx.uid), sanitized);
+
+  if (ctx.firestore && ctx.uid) {
+    try {
+      await setDoc(
+        doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'settings'),
+        {
+          vaultSecurity: sanitized,
+          updated_at: sanitized.updatedAt || new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Error guardando seguridad de Bóveda en Firestore:', err);
+    }
+  }
+  return sanitized;
 }
 
 export async function saveVaultPreferences(

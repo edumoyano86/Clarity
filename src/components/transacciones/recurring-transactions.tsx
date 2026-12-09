@@ -1,37 +1,33 @@
-"use client";
+'use client';
 
-import { useEffect, useState, useCallback } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { useFirestore, useUser } from "@/firebase";
-import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
-import { addDays, addMonths, format } from "date-fns";
-import { es } from "date-fns/locale";
-import { Categoria } from "@/lib/definitions";
-import { useToast } from "@/hooks/use-toast";
-import { RotateCw, Play, Trash2, Calendar, Loader2 } from "lucide-react";
-
-export type RecurringTransaction = {
-  id: string;
-  description: string;
-  amount: number;
-  type: "ingreso" | "gasto";
-  cadence: "mensual" | "semanal";
-  nextDate: number;
-  categoryId?: string;
-};
+import React, { useCallback, useEffect, useState } from 'react';
+import { format } from 'date-fns';
+import { es } from 'date-fns/locale';
+import { Calendar, Loader2, Play, RotateCw, Trash2, Wallet } from 'lucide-react';
+import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { useFirestore, useUser } from '@/firebase';
+import { useToast } from '@/hooks/use-toast';
+import { ToastAction } from '@/components/ui/toast';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import type { Categoria, RecurringTransaction, WalletAccount } from '@/lib/definitions';
+import {
+  CADENCE_LABELS,
+  processDueRecurringTransactions,
+  undoAppliedRecurringRecords,
+  type RecurringCadence,
+} from '@/lib/recurring-engine';
 
 interface RecurringTransactionsProps {
   categorias?: Categoria[];
   userId?: string;
 }
 
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(amount);
-};
+const formatCurrency = (amount: number) =>
+  new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
 
 export function RecurringTransactions({ categorias = [], userId }: RecurringTransactionsProps) {
   const firestore = useFirestore();
@@ -40,82 +36,86 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
   const { toast } = useToast();
 
   const [items, setItems] = useState<RecurringTransaction[]>([]);
-  const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("");
-  const [type, setType] = useState<"ingreso" | "gasto">("gasto");
-  const [cadence, setCadence] = useState<"mensual" | "semanal">("mensual");
-  const [categoryId, setCategoryId] = useState<string>("");
+  const [wallets, setWallets] = useState<WalletAccount[]>([]);
+  const [description, setDescription] = useState('');
+  const [amount, setAmount] = useState('');
+  const [type, setType] = useState<'ingreso' | 'gasto'>('gasto');
+  const [cadence, setCadence] = useState<RecurringCadence>('mensual');
+  const [categoryId, setCategoryId] = useState<string>('');
+  const [walletId, setWalletId] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
 
   useEffect(() => {
     if (!firestore || !effectiveUserId) return;
-    const ref = collection(firestore, "users", effectiveUserId, "recurringTransactions");
-    const q = query(ref, orderBy("nextDate", "asc"));
+    const ref = collection(firestore, 'users', effectiveUserId, 'recurringTransactions');
+    const q = query(ref, orderBy('nextDate', 'asc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setItems(
         snapshot.docs.map((docSnap) => ({
           id: docSnap.id,
-          ...(docSnap.data() as Omit<RecurringTransaction, "id">),
+          ...(docSnap.data() as Omit<RecurringTransaction, 'id'>),
         })) as RecurringTransaction[]
       );
     });
     return () => unsubscribe();
   }, [firestore, effectiveUserId]);
 
-  // Motor para procesar transacciones recurrentes que ya vencieron
+  useEffect(() => {
+    if (!firestore || !effectiveUserId) return;
+    const walletsRef = collection(firestore, 'users', effectiveUserId, 'wallets');
+    const unsub = onSnapshot(walletsRef, (snapshot) => {
+      setWallets(
+        snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<WalletAccount, 'id'>),
+        }))
+      );
+    });
+    return () => unsub();
+  }, [firestore, effectiveUserId]);
+
   const processDueItems = useCallback(async () => {
     if (!firestore || !effectiveUserId || items.length === 0) return;
     setIsProcessing(true);
-    const now = Date.now();
-    let appliedCount = 0;
 
     try {
-      for (const item of items) {
-        if (item.nextDate <= now) {
-          // 1. Crear la transacción real
-          const transRef = collection(firestore, "users", effectiveUserId, "transactions");
-          await addDoc(transRef, {
-            type: item.type,
-            amount: item.amount,
-            description: `${item.description} (Recurrente)`,
-            date: item.nextDate,
-            ...(item.type === "gasto" && item.categoryId ? { categoryId: item.categoryId } : {}),
-          });
-
-          // 2. Calcular la próxima fecha
-          const nextDateObj =
-            item.cadence === "semanal"
-              ? addDays(new Date(item.nextDate), 7)
-              : addMonths(new Date(item.nextDate), 1);
-
-          // 3. Actualizar la recurrencia
-          const recRef = doc(firestore, "users", effectiveUserId, "recurringTransactions", item.id);
-          await updateDoc(recRef, {
-            nextDate: nextDateObj.getTime(),
-          });
-
-          appliedCount++;
-        }
-      }
-
-      if (appliedCount > 0) {
+      const applied = await processDueRecurringTransactions(firestore, effectiveUserId, items);
+      if (applied.length > 0) {
         toast({
-          title: "Transacciones recurrentes aplicadas",
-          description: `Se registraron automáticamente ${appliedCount} transacción(es) correspondiente(s) a este ciclo.`,
+          title: 'Transacciones recurrentes aplicadas',
+          description: `Se registraron ${applied.length} movimiento(s) automáticamente.`,
+          action: (
+            <ToastAction
+              altText="Deshacer"
+              onClick={() => {
+                void undoAppliedRecurringRecords(firestore, effectiveUserId, applied).then(
+                  (reverted) => {
+                    if (reverted > 0) {
+                      toast({
+                        title: 'Recurrencias revertidas',
+                        description: `Se deshicieron ${reverted} movimiento(s).`,
+                      });
+                    }
+                  }
+                );
+              }}
+            >
+              Deshacer
+            </ToastAction>
+          ),
         });
       }
     } catch (err) {
-      console.error("Error al procesar transacciones recurrentes:", err);
+      console.error('Error al procesar transacciones recurrentes:', err);
     } finally {
       setIsProcessing(false);
     }
   }, [firestore, effectiveUserId, items, toast]);
 
-  // Verificar automáticamente al cargar la lista
   useEffect(() => {
-    if (items.some((i) => i.nextDate <= Date.now())) {
-      processDueItems();
+    if (items.some((i) => i.active !== false && i.nextDate <= Date.now())) {
+      void processDueItems();
     }
   }, [items, processDueItems]);
 
@@ -123,22 +123,25 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
     if (!firestore || !effectiveUserId || !description.trim()) return;
     setIsAdding(true);
     try {
-      await addDoc(collection(firestore, "users", effectiveUserId, "recurringTransactions"), {
+      await addDoc(collection(firestore, 'users', effectiveUserId, 'recurringTransactions'), {
         description: description.trim(),
         amount: Math.max(0, Number(amount) || 0),
         type,
         cadence,
         nextDate: Date.now(),
-        ...(type === "gasto" && categoryId ? { categoryId } : {}),
+        active: true,
+        ...(type === 'gasto' && categoryId ? { categoryId } : {}),
+        ...(walletId ? { walletId } : {}),
       });
-      setDescription("");
-      setAmount("");
-      setType("gasto");
-      setCadence("mensual");
-      setCategoryId("");
+      setDescription('');
+      setAmount('');
+      setType('gasto');
+      setCadence('mensual');
+      setCategoryId('');
+      setWalletId('');
       toast({
-        title: "Recurrencia guardada",
-        description: "Se programó la transacción automática periódica.",
+        title: 'Recurrencia guardada',
+        description: 'Se programó la transacción automática periódica.',
       });
     } finally {
       setIsAdding(false);
@@ -147,10 +150,10 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
 
   const deleteItem = async (id: string) => {
     if (!firestore || !effectiveUserId) return;
-    await deleteDoc(doc(firestore, "users", effectiveUserId, "recurringTransactions", id));
+    await deleteDoc(doc(firestore, 'users', effectiveUserId, 'recurringTransactions', id));
     toast({
-      title: "Recurrencia eliminada",
-      description: "Ya no se generarán transacciones automáticas para este concepto.",
+      title: 'Recurrencia eliminada',
+      description: 'Ya no se generarán transacciones automáticas para este concepto.',
     });
   };
 
@@ -180,8 +183,8 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
           )}
         </div>
         <CardDescription>
-          Programa gastos o ingresos fijos (alquiler, sueldo, suscripciones). El sistema los creará
-          automáticamente en tus transacciones al llegar la fecha.
+          Programa gastos o ingresos fijos (alquiler, sueldo, suscripciones). Se ejecutan
+          automáticamente al abrir Clarity e impactan la billetera vinculada si eliges una.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -209,11 +212,14 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
               <Label>Frecuencia</Label>
               <select
                 value={cadence}
-                onChange={(e) => setCadence(e.target.value as "mensual" | "semanal")}
+                onChange={(e) => setCadence(e.target.value as RecurringCadence)}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm"
               >
-                <option value="mensual">Mensual</option>
-                <option value="semanal">Semanal</option>
+                {Object.entries(CADENCE_LABELS).map(([k, lbl]) => (
+                  <option key={k} value={k}>
+                    {lbl}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -224,41 +230,61 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
               <Button
                 type="button"
                 size="sm"
-                variant={type === "gasto" ? "default" : "outline"}
+                variant={type === 'gasto' ? 'default' : 'outline'}
                 className="w-full"
-                onClick={() => setType("gasto")}
+                onClick={() => setType('gasto')}
               >
                 Gasto
               </Button>
               <Button
                 type="button"
                 size="sm"
-                variant={type === "ingreso" ? "default" : "outline"}
+                variant={type === 'ingreso' ? 'default' : 'outline'}
                 className="w-full"
-                onClick={() => setType("ingreso")}
+                onClick={() => setType('ingreso')}
               >
                 Ingreso
               </Button>
             </div>
           </div>
 
-          {type === "gasto" && categorias.length > 0 && (
-            <div className="grid gap-2">
-              <Label>Categoría Asignada (Opcional)</Label>
-              <select
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm"
-              >
-                <option value="">Selecciona una categoría</option>
-                {categorias.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {type === 'gasto' && categorias.length > 0 && (
+              <div className="grid gap-2">
+                <Label>Categoría Asignada (Opcional)</Label>
+                <select
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm"
+                >
+                  <option value="">Selecciona una categoría</option>
+                  {categorias.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {wallets.length > 0 && (
+              <div className="grid gap-2">
+                <Label>Billetera Asociada (Opcional)</Label>
+                <select
+                  value={walletId}
+                  onChange={(e) => setWalletId(e.target.value)}
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm"
+                >
+                  <option value="">Sin vincular billetera</option>
+                  {wallets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({formatCurrency(w.balance)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
 
           <Button onClick={addItem} className="w-full" disabled={isAdding || !description.trim()}>
             {isAdding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCw className="mr-2 h-4 w-4" />}
@@ -273,23 +299,30 @@ export function RecurringTransactions({ categorias = [], userId }: RecurringTran
             </h4>
             {items.map((item) => {
               const cat = categorias.find((c) => c.id === item.categoryId);
+              const linkedWallet = wallets.find((w) => w.id === item.walletId);
               return (
                 <div
                   key={item.id}
                   className="flex items-center justify-between rounded-lg border p-3 text-sm bg-card shadow-sm hover:border-primary/40 transition-colors"
                 >
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <p className="font-medium">{item.description}</p>
-                      <Badge variant={item.type === "ingreso" ? "default" : "secondary"}>
+                      <Badge variant={item.type === 'ingreso' ? 'default' : 'secondary'}>
                         {item.type}
                       </Badge>
                       <Badge variant="outline" className="capitalize">
-                        {item.cadence}
+                        {CADENCE_LABELS[item.cadence] || item.cadence}
                       </Badge>
                       {cat && (
                         <Badge variant="outline" className="text-xs text-muted-foreground">
                           {cat.name}
+                        </Badge>
+                      )}
+                      {linkedWallet && (
+                        <Badge variant="outline" className="text-xs text-primary border-primary/30 gap-1">
+                          <Wallet className="h-3 w-3" />
+                          {linkedWallet.name}
                         </Badge>
                       )}
                     </div>

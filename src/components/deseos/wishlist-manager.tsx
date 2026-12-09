@@ -1,7 +1,10 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { WishlistItem, Categoria, PriorityLevel } from '@/lib/definitions';
+import Link from 'next/link';
+import { endOfMonth, startOfMonth } from 'date-fns';
+import { WishlistItem, Categoria, PriorityLevel, Transaction } from '@/lib/definitions';
+import { evaluateWishlistImpact503020 } from '@/lib/wishlist-budget';
 import { ManagerPage } from '../shared/manager-page';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -39,11 +42,17 @@ interface WishlistManagerProps {
   items: WishlistItem[];
   userId: string;
   categories?: Categoria[];
+  transactions?: Transaction[];
 }
 
 type FilterStatus = 'todos' | 'pendientes' | 'cumplidos';
 
-export function WishlistManager({ items, userId, categories = [] }: WishlistManagerProps) {
+export function WishlistManager({
+  items,
+  userId,
+  categories = [],
+  transactions = [],
+}: WishlistManagerProps) {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isAlertOpen, setIsAlertOpen] = useState(false);
   const [isConvertToExpenseOpen, setIsConvertToExpenseOpen] = useState(false);
@@ -163,6 +172,44 @@ export function WishlistManager({ items, userId, categories = [] }: WishlistMana
       setIsConverting(false);
     }
   };
+
+  // 50/30/20 current month budget telemetry for 30% Wants
+  const { monthlyIncome, monthlyWantsSpent, wantsBudget, remainingWantsBudget } = useMemo(() => {
+    const now = new Date();
+    const startTs = startOfMonth(now).getTime();
+    const endTs = endOfMonth(now).getTime();
+    const categoryMap = new Map(categories.map((c) => [c.id, c]));
+
+    let incomeSum = 0;
+    let wantsSum = 0;
+
+    for (const tx of transactions) {
+      if (tx.date < startTs || tx.date > endTs) continue;
+      if (tx.type === 'ingreso') {
+        incomeSum += Number(tx.amount) || 0;
+      } else if (tx.type === 'gasto') {
+        const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : undefined;
+        const cls = cat?.classification;
+        if (cls === 'deseo') {
+          wantsSum += Number(tx.amount) || 0;
+        } else if (!cls && cat?.name) {
+          const lowerName = cat.name.toLowerCase();
+          if (/(ocio|deseo|entretenimiento|compras|ropa|salida|restaurant)/.test(lowerName)) {
+            wantsSum += Number(tx.amount) || 0;
+          }
+        }
+      }
+    }
+
+    const budget30 = Math.round(incomeSum * 0.3);
+    const remaining = Math.max(0, budget30 - wantsSum);
+    return {
+      monthlyIncome: incomeSum,
+      monthlyWantsSpent: wantsSum,
+      wantsBudget: budget30,
+      remainingWantsBudget: remaining,
+    };
+  }, [transactions, categories]);
 
   // Metrics
   const { pendingTotal, completedTotal, pendingHighCount, completionRate, pendingCount, completedCount } =
@@ -312,6 +359,31 @@ export function WishlistManager({ items, userId, categories = [] }: WishlistMana
             </CardContent>
           </Card>
         </div>
+
+        {/* Margen 30% Deseos del Mes (Regla 50/30/20) */}
+        <Card className="border-primary/20 bg-primary/5">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="space-y-0.5">
+              <p className="font-semibold text-sm flex items-center gap-1.5">
+                <Layers className="h-4 w-4 text-primary" />
+                Margen 30% Deseos del Mes (Regla 50/30/20)
+              </p>
+              <p className="text-muted-foreground">
+                {monthlyIncome > 0
+                  ? `Tope mensual 30%: ${formatCurrency(wantsBudget)} · Gastado en deseos este mes: ${formatCurrency(monthlyWantsSpent)}`
+                  : 'Registra ingresos este mes para medir qué deseos entran en tu margen del 30%.'}
+              </p>
+            </div>
+            <div className="text-left sm:text-right shrink-0">
+              <span className="text-[11px] uppercase text-muted-foreground block">
+                Disponible este mes
+              </span>
+              <strong className="text-base font-bold text-primary">
+                {formatCurrency(remainingWantsBudget)}
+              </strong>
+            </div>
+          </CardContent>
+        </Card>
 
         {/* Filters and Controls */}
         <Card>
@@ -519,6 +591,29 @@ export function WishlistManager({ items, userId, categories = [] }: WishlistMana
                                 {new Date(item.completedAt).toLocaleDateString('es-ES')}
                               </p>
                             )}
+
+                            {!item.completed && item.estimatedPrice > 0 && (() => {
+                              const impact = evaluateWishlistImpact503020({
+                                itemPrice: item.estimatedPrice,
+                                monthlyIncome,
+                                monthlyWantsSpent,
+                              });
+                              const badgeStyle =
+                                impact.verdict === 'fits'
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                  : impact.verdict === 'tight'
+                                    ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                    : impact.verdict === 'exceeds'
+                                      ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                                      : 'bg-muted text-muted-foreground border-border';
+                              return (
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium ${badgeStyle}`}
+                                >
+                                  {impact.label}
+                                </span>
+                              );
+                            })()}
                           </div>
                         </div>
 
@@ -540,6 +635,23 @@ export function WishlistManager({ items, userId, categories = [] }: WishlistMana
                           </div>
 
                           <div className="flex items-center gap-1">
+                            {!item.completed && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-8 text-xs gap-1"
+                                asChild
+                              >
+                                <Link
+                                  href={`/sentinel?category=${encodeURIComponent('Cazador de Precios')}&search=${encodeURIComponent(item.title)}`}
+                                  title="Rastrear mejor precio en Sentinel Cazador de Precios"
+                                >
+                                  <Search className="h-3.5 w-3.5 text-primary" />
+                                  <span className="hidden md:inline">Rastrear precio</span>
+                                </Link>
+                              </Button>
+                            )}
+
                             {item.url && (
                               <Button
                                 variant="ghost"

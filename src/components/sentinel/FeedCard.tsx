@@ -122,6 +122,7 @@ export interface FeedCardProps {
   onOpenReader?: (item: FeedItem) => void;
   onOpenVideo?: (item: FeedItem) => void;
   onEditNotes?: (item: FeedItem) => void;
+  onSendToWishlist?: (item: FeedItem) => void;
 }
 
 export function FeedCard({
@@ -135,6 +136,7 @@ export function FeedCard({
   onOpenReader,
   onOpenVideo,
   onEditNotes,
+  onSendToWishlist,
 }: FeedCardProps) {
   const [revealed, setRevealed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -424,6 +426,21 @@ export function FeedCard({
           </div>
 
           <div className="flex items-center gap-2">
+            {isDeal && onSendToWishlist && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSendToWishlist(item);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 transition-all"
+                title="Enviar producto a tu Lista de Deseos de Clarity"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>+ Deseos</span>
+              </button>
+            )}
+
             {isSaved && onEditNotes && (
               <button
                 type="button"

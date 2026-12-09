@@ -4,7 +4,7 @@ import { SummaryCards } from "@/components/dashboard/summary-cards";
 import { ExpensesChart } from "@/components/dashboard/expenses-chart";
 import { RecentTransactions } from "@/components/dashboard/recent-transactions";
 import { SavingsSuggestions } from "@/components/dashboard/savings-suggestions";
-import { Categoria, Appointment, Transaction, Investment, Account, WishlistItem, SavingsGoal, RecurringTransaction } from "@/lib/definitions";
+import { Categoria, Appointment, Transaction, Investment, Account, WishlistItem, SavingsGoal, RecurringTransaction, CreditCard, InstallmentPlan } from "@/lib/definitions";
 import { Button } from "@/components/ui/button";
 import { useCollection, useFirestore, useUser, useMemoFirebase } from "@/firebase";
 import { UpcomingAppointments } from "@/components/dashboard/upcoming-appointments";
@@ -98,6 +98,18 @@ export default function DashboardPage() {
     return collection(firestore, 'users', user.uid, 'recurringTransactions');
   }, [firestore, user]);
   const { data: recurringTransactions } = useCollection<RecurringTransaction>(recurringQuery);
+
+  const creditCardsQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return collection(firestore, 'users', user.uid, 'creditCards');
+  }, [firestore, user]);
+  const { data: creditCards } = useCollection<CreditCard>(creditCardsQuery);
+
+  const installmentPlansQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return collection(firestore, 'users', user.uid, 'installmentPlans');
+  }, [firestore, user]);
+  const { data: installmentPlans } = useCollection<InstallmentPlan>(installmentPlansQuery);
 
   const dashboardData = useMemo(() => {
     if (!transactions || !categorias) return null;
@@ -323,6 +335,8 @@ export default function DashboardPage() {
             transactions={transactions || []}
             accounts={accounts || []}
             recurring={recurringTransactions || []}
+            creditCards={creditCards || []}
+            installmentPlans={installmentPlans || []}
           />
 
           {/* Clarity Score: Salud Financiera (0 a 1000) */}

@@ -1,10 +1,21 @@
-import { Transaction, Account, RecurringTransaction, CashFlowForecast, CashFlowStatus } from './definitions';
+import {
+  Transaction,
+  Account,
+  RecurringTransaction,
+  CreditCard,
+  InstallmentPlan,
+  CashFlowForecast,
+  CashFlowStatus,
+} from './definitions';
+import { generateInstallmentSchedule } from './credit-cards';
 import { endOfMonth, differenceInCalendarDays, startOfMonth } from 'date-fns';
 
 export interface CalculateCashFlowOptions {
   transactions: Transaction[];
   accounts: Account[];
   recurring: RecurringTransaction[];
+  creditCards?: CreditCard[];
+  installmentPlans?: InstallmentPlan[];
   now?: Date;
   targetSavingsPercent?: number; // e.g. 0.20 for 20%
 }
@@ -17,6 +28,8 @@ export function calculateCashFlowForecast({
   transactions,
   accounts,
   recurring,
+  creditCards = [],
+  installmentPlans = [],
   now = new Date(),
   targetSavingsPercent = 0.20,
 }: CalculateCashFlowOptions): CashFlowForecast {
@@ -57,6 +70,7 @@ export function calculateCashFlowForecast({
   let expectedRemainingIncomes = 0;
 
   recurring.forEach(rec => {
+    if (rec.active === false) return;
     const nextDate = Number(rec.nextDate) || 0;
     // Si la fecha cae dentro de lo que resta del mes (o venció recientemente y no se ejecutó)
     if (nextDate >= currentMonthStart.getTime() && nextDate <= endOfMonthTimestamp) {
@@ -68,7 +82,17 @@ export function calculateCashFlowForecast({
     }
   });
 
-  const totalCommittedObligations = remainingCommittedBills + remainingRecurringExpenses;
+  // 4b. Cuotas de tarjeta de crédito impagas que vencen hasta fin del mes en curso
+  const scheduledInstallments =
+    installmentPlans.length > 0
+      ? generateInstallmentSchedule(installmentPlans, creditCards)
+      : [];
+  const remainingCardInstallments = scheduledInstallments
+    .filter((inst) => !inst.isPaid && inst.dueDate <= endOfMonthTimestamp)
+    .reduce((sum, inst) => sum + (Number(inst.amount) || 0), 0);
+
+  const totalCommittedObligations =
+    remainingCommittedBills + remainingRecurringExpenses + remainingCardInstallments;
 
   // 5. Ingresos del mes actual para estimar la meta de ahorro
   const currentMonthIncomes = transactions
@@ -116,6 +140,7 @@ export function calculateCashFlowForecast({
     expectedRemainingIncomes,
     remainingCommittedBills,
     remainingRecurringExpenses,
+    remainingCardInstallments,
     totalCommittedObligations,
     projectedMonthEndBalance,
     daysRemainingInMonth,

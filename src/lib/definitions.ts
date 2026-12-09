@@ -124,9 +124,52 @@ export type RecurringTransaction = {
   description: string;
   amount: number;
   type: 'ingreso' | 'gasto';
-  cadence: 'mensual' | 'semanal';
+  cadence: 'semanal' | 'quincenal' | 'mensual' | 'bimestral' | 'anual';
   nextDate: number;
   categoryId?: string;
+  walletId?: string;
+  active?: boolean;
+};
+
+export type CreditCardBrand = 'visa' | 'mastercard' | 'amex' | 'cabal' | 'naranja' | 'otra';
+
+export type CreditCard = {
+  id: string;
+  name: string;
+  bank: string;
+  brand: CreditCardBrand;
+  closingDay: number;
+  dueDay: number;
+  creditLimit: number;
+  currency: 'ARS' | 'USD';
+  last4?: string;
+  createdAt: number;
+};
+
+export type InstallmentPlan = {
+  id: string;
+  cardId: string;
+  description: string;
+  totalAmount: number;
+  installmentsCount: number;
+  paidInstallments: number;
+  interestRatePercent?: number;
+  firstDueDate: number;
+  categoryId?: string;
+  currency?: 'ARS' | 'USD';
+  createdAt: number;
+};
+
+export type ScheduledInstallment = {
+  planId: string;
+  cardId: string;
+  cardName: string;
+  description: string;
+  installmentNumber: number;
+  totalInstallments: number;
+  amount: number;
+  dueDate: number;
+  isPaid: boolean;
 };
 
 // ==========================================
@@ -139,6 +182,7 @@ export type CashFlowForecast = {
   expectedRemainingIncomes: number;
   remainingCommittedBills: number;
   remainingRecurringExpenses: number;
+  remainingCardInstallments?: number;
   totalCommittedObligations: number;
   projectedMonthEndBalance: number;
   daysRemainingInMonth: number;

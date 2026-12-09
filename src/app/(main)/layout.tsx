@@ -27,6 +27,10 @@ const CommandPalette = dynamic(
   () => import('@/components/layout/command-palette').then((m) => m.CommandPalette),
   { ssr: false }
 );
+const RecurringAutoRunner = dynamic(
+  () => import('@/components/layout/recurring-auto-runner').then((m) => m.RecurringAutoRunner),
+  { ssr: false }
+);
 
 function SentinelSidebarController({ isSentinel }: { isSentinel: boolean }) {
   const { setOpen } = useSidebar();
@@ -86,6 +90,7 @@ export default function MainLayout({
             </div>
           </div>
           <AppointmentNotifier />
+          <RecurringAutoRunner />
           <CommandPalette />
           {!isSentinel && <ClarityCopilot />}
           {!isSentinel && <BottomNav />}

@@ -19,6 +19,9 @@ import {
   Minus,
   RotateCcw,
   Sliders,
+  Languages,
+  FileText,
+  Loader2,
 } from 'lucide-react';
 import {
   extractArticleDetails,
@@ -30,6 +33,8 @@ import {
   scaleIngredientsList,
   calculatePanArea,
 } from '@/lib/sentinel/recipeScaler';
+import { fetchWithFirebaseAuth } from '@/lib/sentinel/authFetch';
+import { estimateReadingTimeMinutes, looksLikeEnglishText } from '@/lib/sentinel/textUtils';
 import type { FeedItem } from '@/lib/sentinel/types';
 
 export interface ReaderModalProps {
@@ -62,6 +67,22 @@ export function ReaderModal({
   const [quickMultiplier, setQuickMultiplier] = useState(1.0);
   const [activeFactorType, setActiveFactorType] = useState<'none' | 'mold' | 'servings' | 'quick'>('none');
 
+  // Reader AI state (summary & translation for articles)
+  const [summaryData, setSummaryData] = useState<{
+    headline: string;
+    bullets: string[];
+    takeaway: string;
+    aiGenerated: boolean;
+  } | null>(null);
+  const [summarizing, setSummarizing] = useState(false);
+  const [translatedData, setTranslatedData] = useState<{
+    translatedTitle: string;
+    translatedParagraphs: string[];
+  } | null>(null);
+  const [translating, setTranslating] = useState(false);
+  const [showTranslation, setShowTranslation] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+
   const isRecipe = item?.category === 'Laboratorio (Pastelería)';
   const targetUrl = item?.url || item?.url_origen;
 
@@ -70,6 +91,10 @@ export function ReaderModal({
       setDetails(null);
       setIsScalerOpen(false);
       setActiveFactorType('none');
+      setSummaryData(null);
+      setTranslatedData(null);
+      setShowTranslation(false);
+      setAiNotice(null);
       return;
     }
 
@@ -79,6 +104,10 @@ export function ReaderModal({
     setCheckedIngredients({});
     setIsScalerOpen(Boolean(isRecipe));
     setActiveFactorType('none');
+    setSummaryData(null);
+    setTranslatedData(null);
+    setShowTranslation(false);
+    setAiNotice(null);
 
     extractArticleDetails(targetUrl)
       .then((data: ExtractedArticleDetails | null) => {
@@ -139,7 +168,96 @@ export function ReaderModal({
     return { list: extracted, fromRssFallback: false };
   }, [details?.steps, details?.description, item?.content_paragraphs, item?.description]);
 
+  const readingMinutes = useMemo(() => {
+    return estimateReadingTimeMinutes([
+      item?.title || '',
+      item?.description || '',
+      ...articleParagraphs.list,
+    ]);
+  }, [item?.title, item?.description, articleParagraphs.list]);
+
+  const isLikelyEnglish = useMemo(() => {
+    const sample = `${item?.title || ''} ${item?.description || ''} ${articleParagraphs.list.slice(0, 2).join(' ')}`;
+    return looksLikeEnglishText(sample);
+  }, [item?.title, item?.description, articleParagraphs.list]);
+
   if (!isOpen || !item) return null;
+
+  const handleSummarizeArticle = async () => {
+    if (summaryData) {
+      setSummaryData(null);
+      return;
+    }
+    setSummarizing(true);
+    setAiNotice(null);
+    try {
+      const paras =
+        articleParagraphs.list.length > 0
+          ? articleParagraphs.list
+          : item.description
+            ? [item.description]
+            : [];
+      const res = await fetchWithFirebaseAuth('/api/sentinel/reader-ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'summarize',
+          title: item.title,
+          paragraphs: paras,
+          url: targetUrl || '',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json?.error || 'No se pudo generar el resumen.');
+      }
+      setSummaryData(json);
+    } catch (err) {
+      setAiNotice(err instanceof Error ? err.message : 'No se pudo resumir el artículo.');
+    } finally {
+      setSummarizing(false);
+    }
+  };
+
+  const handleTranslateArticle = async () => {
+    if (translatedData) {
+      setShowTranslation((prev) => !prev);
+      return;
+    }
+    setTranslating(true);
+    setAiNotice(null);
+    try {
+      const paras =
+        articleParagraphs.list.length > 0
+          ? articleParagraphs.list
+          : item.description
+            ? [item.description]
+            : [];
+      const res = await fetchWithFirebaseAuth('/api/sentinel/reader-ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'translate',
+          title: item.title,
+          paragraphs: paras,
+          url: targetUrl || '',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.translatedTitle) {
+        throw new Error(json?.error || 'No se pudo traducir el artículo.');
+      }
+      setTranslatedData({
+        translatedTitle: json.translatedTitle,
+        translatedParagraphs: json.translatedParagraphs || [],
+      });
+      setShowTranslation(true);
+    } catch (err) {
+      setAiNotice(err instanceof Error ? err.message : 'No se pudo traducir el artículo.');
+    } finally {
+      setTranslating(false);
+    }
+  };
 
   const toggleIngredientCheck = (idx: number) => {
     setCheckedIngredients((prev) => ({
@@ -711,24 +829,105 @@ export function ReaderModal({
                 <div className="space-y-4">
                   <div className="space-y-2 pb-3 border-b border-white/5">
                     <h1 className="text-lg sm:text-2xl font-extrabold text-white leading-tight tracking-tight">
-                      {item.title}
+                      {showTranslation && translatedData?.translatedTitle
+                        ? translatedData.translatedTitle
+                        : item.title}
                     </h1>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400 font-mono">
-                      <span>
-                        Fuente: <strong className="text-cyan-400">{item.source_name || details?.source || 'Web'}</strong>
-                      </span>
-                      {item.created_at && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400 font-mono">
                         <span>
-                          •{' '}
-                          {new Date(item.created_at).toLocaleDateString('es-ES', {
-                            day: 'numeric',
-                            month: 'long',
-                            year: 'numeric',
-                          })}
+                          Fuente: <strong className="text-cyan-400">{item.source_name || details?.source || 'Web'}</strong>
                         </span>
-                      )}
+                        {item.created_at && (
+                          <span>
+                            •{' '}
+                            {new Date(item.created_at).toLocaleDateString('es-ES', {
+                              day: 'numeric',
+                              month: 'long',
+                              year: 'numeric',
+                            })}
+                          </span>
+                        )}
+                        {readingMinutes > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-900 border border-white/10 text-[11px] text-zinc-300">
+                            <Clock className="w-3 h-3 text-cyan-400" />
+                            ~{readingMinutes} min de lectura
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleSummarizeArticle}
+                          disabled={summarizing}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                            summaryData
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                              : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-white/10'
+                          }`}
+                        >
+                          {summarizing ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                          )}
+                          <span>{summaryData ? 'Ocultar resumen' : 'Resumir en 3 claves'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleTranslateArticle}
+                          disabled={translating}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                            showTranslation
+                              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                              : isLikelyEnglish
+                                ? 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border-cyan-500/40'
+                                : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-white/10'
+                          }`}
+                        >
+                          {translating ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                          ) : (
+                            <Languages className="w-3.5 h-3.5 text-cyan-400" />
+                          )}
+                          <span>
+                            {translatedData
+                              ? showTranslation
+                                ? 'Ver original'
+                                : 'Ver traducción'
+                              : 'Traducir al español'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   </div>
+
+                  {aiNotice && (
+                    <div className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
+                      {aiNotice}
+                    </div>
+                  )}
+
+                  {summaryData && (
+                    <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/10 via-zinc-900/90 to-zinc-950 border border-amber-500/30 space-y-2.5 animate-fadeIn">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-amber-300">
+                        <span className="flex items-center gap-1.5 font-bold uppercase tracking-wider">
+                          <FileText className="w-3.5 h-3.5" />
+                          {summaryData.aiGenerated ? 'Resumen IA en 3 Claves' : 'Resumen Extractivo (3 Claves)'}
+                        </span>
+                      </div>
+                      <ul className="space-y-1.5 text-xs sm:text-sm text-zinc-200 list-disc pl-5">
+                        {summaryData.bullets.map((b, i) => (
+                          <li key={i}>{b}</li>
+                        ))}
+                      </ul>
+                      <p className="text-[11px] text-amber-200/80 border-t border-white/5 pt-2 italic">
+                        {summaryData.takeaway}
+                      </p>
+                    </div>
+                  )}
 
                   <div className="prose prose-invert max-w-none space-y-3 text-xs sm:text-sm text-zinc-300 leading-relaxed">
                     {details?.blockedReason && (
@@ -739,7 +938,8 @@ export function ReaderModal({
                       </div>
                     )}
 
-                    {item.description &&
+                    {!showTranslation &&
+                      item.description &&
                       !articleParagraphs.list.some((p) =>
                         p.trim().toLowerCase().startsWith(item.description!.trim().slice(0, 60).toLowerCase())
                       ) && (
@@ -748,7 +948,13 @@ export function ReaderModal({
                         </div>
                       )}
 
-                    {articleParagraphs.list.length > 0 ? (
+                    {showTranslation && translatedData && translatedData.translatedParagraphs.length > 0 ? (
+                      translatedData.translatedParagraphs.map((para: string, i: number) => (
+                        <p key={i} className="text-zinc-200 leading-relaxed">
+                          {para}
+                        </p>
+                      ))
+                    ) : articleParagraphs.list.length > 0 ? (
                       articleParagraphs.list.map((para: string, i: number) => (
                         <p key={i} className="text-zinc-300 leading-relaxed">
                           {para}

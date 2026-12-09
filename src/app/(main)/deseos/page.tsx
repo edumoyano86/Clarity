@@ -1,7 +1,7 @@
 'use client';
 
 import { useCollection, useFirestore, useUser, useMemoFirebase } from '@/firebase';
-import { WishlistItem, Categoria } from '@/lib/definitions';
+import { WishlistItem, Categoria, Transaction } from '@/lib/definitions';
 import { WishlistManager } from '@/components/deseos/wishlist-manager';
 import { collection, query, orderBy } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
@@ -26,6 +26,13 @@ export default function DeseosPage() {
   const { data: categories, isLoading: loadingCategories } =
     useCollection<Categoria>(categoriesQuery);
 
+  const transactionsQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return collection(firestore, 'users', user.uid, 'transactions');
+  }, [firestore, user]);
+
+  const { data: transactions } = useCollection<Transaction>(transactionsQuery);
+
   if (isUserLoading || loadingWishlist || loadingCategories || !user) {
     return (
       <div className="flex items-center justify-center min-h-[300px] text-muted-foreground gap-2">
@@ -40,6 +47,7 @@ export default function DeseosPage() {
       items={wishlistItems || []}
       userId={user.uid}
       categories={categories || []}
+      transactions={transactions || []}
     />
   );
 }

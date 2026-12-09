@@ -14,6 +14,7 @@ import { collection, onSnapshot } from 'firebase/firestore';
 import { Account, Transaction, AppNotification } from '@/lib/definitions';
 import {
   Bell,
+  BellRing,
   AlertTriangle,
   Clock,
   CheckCircle2,
@@ -23,15 +24,27 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
+import {
+  getBrowserNotificationPermission,
+  isBrowserNotificationSupported,
+  isPushAlertsEnabled,
+  requestBrowserNotificationPermission,
+  sendClarityBrowserNotification,
+  setPushAlertsEnabled,
+} from '@/lib/browser-notifications';
+import { useToast } from '@/hooks/use-toast';
 
 export function NotificationsPopover() {
   const { user } = useUser();
   const firestore = useFirestore();
+  const { toast } = useToast();
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
   const [isOpen, setIsOpen] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState<boolean>(() => isPushAlertsEnabled());
+  const pushSupported = isBrowserNotificationSupported();
 
   // Escuchar cuentas por pagar
   useEffect(() => {
@@ -134,6 +147,50 @@ export function NotificationsPopover() {
 
   const unreadCount = dynamicNotifications.filter((n) => !n.read).length;
 
+  useEffect(() => {
+    if (!pushEnabled || getBrowserNotificationPermission() !== 'granted') return;
+    dynamicNotifications
+      .filter((n) => !n.read && n.priority === 'high')
+      .slice(0, 3)
+      .forEach((n) => {
+        void sendClarityBrowserNotification({
+          id: n.id,
+          title: n.title,
+          body: n.message,
+          url: n.actionUrl || '/',
+        });
+      });
+  }, [pushEnabled, dynamicNotifications]);
+
+  const handleTogglePush = async () => {
+    if (!pushSupported) return;
+    if (pushEnabled) {
+      setPushAlertsEnabled(false);
+      setPushEnabled(false);
+      toast({
+        title: 'Alertas Push desactivadas',
+        description: 'Seguirás viendo tus avisos en la campana de Clarity.',
+      });
+      return;
+    }
+
+    const permission = await requestBrowserNotificationPermission();
+    if (permission === 'granted') {
+      setPushAlertsEnabled(true);
+      setPushEnabled(true);
+      toast({
+        title: 'Alertas Push activadas',
+        description: 'Te avisaremos ante cuentas vencidas o consumo elevado.',
+      });
+    } else {
+      toast({
+        title: 'Permiso no concedido',
+        description: 'Habilita las notificaciones para este sitio en tu navegador.',
+        variant: 'destructive',
+      });
+    }
+  };
+
   const handleMarkAllAsRead = () => {
     const allIds = new Set(readIds);
     dynamicNotifications.forEach((n) => allIds.add(n.id));
@@ -168,14 +225,31 @@ export function NotificationsPopover() {
               </Badge>
             )}
           </div>
-          {unreadCount > 0 && (
-            <button
-              onClick={handleMarkAllAsRead}
-              className="text-xs text-primary hover:underline font-medium"
-            >
-              Marcar leídas
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {pushSupported && (
+              <button
+                type="button"
+                onClick={handleTogglePush}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  pushEnabled
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                    : 'bg-muted/50 text-muted-foreground border-border hover:text-foreground'
+                }`}
+                title="Activar o desactivar notificaciones push del navegador"
+              >
+                <BellRing className="h-3 w-3" />
+                <span>{pushEnabled ? 'Push On' : 'Push Off'}</span>
+              </button>
+            )}
+            {unreadCount > 0 && (
+              <button
+                onClick={handleMarkAllAsRead}
+                className="text-xs text-primary hover:underline font-medium"
+              >
+                Marcar leídas
+              </button>
+            )}
+          </div>
         </div>
 
         <ScrollArea className="max-h-[350px]">

@@ -89,3 +89,41 @@ export function toSlug(str: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
+
+/** Estimates reading time in minutes given text chunks (defaults to 220 words/min). */
+export function estimateReadingTimeMinutes(textChunks: string[], wpm = 220): number {
+  const combined = textChunks.filter(Boolean).join(' ').trim();
+  if (!combined) return 0;
+  const words = combined.split(/\s+/).filter(Boolean).length;
+  if (words === 0) return 0;
+  return Math.max(1, Math.ceil(words / Math.max(80, wpm)));
+}
+
+const ENGLISH_STOPWORDS = [
+  'the', 'and', 'with', 'for', 'that', 'this', 'from', 'are', 'was',
+  'were', 'have', 'has', 'about', 'after', 'new', 'how', 'why', 'what',
+];
+const SPANISH_STOPWORDS = [
+  'el', 'la', 'los', 'las', 'con', 'para', 'por', 'que', 'una', 'uno',
+  'del', 'sobre', 'como', 'nuevo', 'nueva', 'pero', 'más', 'también',
+];
+
+/** Lightweight heuristic to detect English articles so ReaderModal can offer Spanish translation. */
+export function looksLikeEnglishText(text: string): boolean {
+  const cleaned = (text || '').toLowerCase().replace(/[^a-z\u00e1\u00e9\u00ed\u00f3\u00fa\u00f1\u00fc\s]/g, ' ');
+  if (/[¿¡ñáéíóúü]/i.test(text || '')) {
+    const words = cleaned.split(/\s+/).filter(Boolean);
+    const spHits = words.filter((w) => SPANISH_STOPWORDS.includes(w)).length;
+    if (spHits >= 2) return false;
+  }
+  const tokens = cleaned.split(/\s+/).filter(Boolean);
+  if (tokens.length < 4) return false;
+
+  let enScore = 0;
+  let spScore = 0;
+  for (const tok of tokens) {
+    if (ENGLISH_STOPWORDS.includes(tok)) enScore++;
+    if (SPANISH_STOPWORDS.includes(tok)) spScore++;
+  }
+  return enScore >= 3 && enScore > spScore * 1.5;
+}

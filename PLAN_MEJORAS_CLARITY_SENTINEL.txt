@@ -97,7 +97,7 @@ FASE 2: NUEVAS FUNCIONALIDADES CORE PARA CLARITY FINANZAS (ALTO IMPACTO)
 ================================================================================
 Herramientas financieras clave para uso diario realista en Argentina y LATAM.
 
-[X ] 2.1 Tarjetas de Crédito y Compras en Cuotas Automáticas
+[X ] 2.1 Tarjetas de Crédito y Compras en Cuotas Automáticas (Completado: entidades `CreditCard` / `InstallmentPlan`, proyección en cash-flow y calendario, pago desde billetera)
     - Crear entidad `CreditCard` (banco/emisor, día de cierre, día de
       vencimiento, límite total y disponible, moneda).
     - Al cargar un gasto en cuotas (ej. 3, 6 o 12 cuotas, con o sin interés),
@@ -113,7 +113,7 @@ Herramientas financieras clave para uso diario realista en Argentina y LATAM.
       "ARS ajustados por IPC" o "USD constantes", para comparar meses sin
       distorsión inflacionaria. esto comparacion pero que no vaya cambiando los valores solo por inflacion
 
-[ X] 2.3 Motor de Recurrentes 100% Automático + Billeteras + Web Push (FCM)
+[ X] 2.3 Motor de Recurrentes 100% Automático + Billeteras + Web Push (FCM) (Completado: auto-ejecución global con Deshacer, 5 cadencias, vínculo con `walletId` y Push navegador/SW)
     - Evolucionar `src/components/transacciones/recurring-transactions.tsx`
       para auto-ejecutar vencidos al abrir el Dashboard (mostrando toast con
       opción "Deshacer") o mediante tarea programada en servidor.
@@ -180,7 +180,7 @@ Convertir el hub de contenido en un lector y laboratorio culinario de nivel pro.
       generado con Gemini a partir de los feeds del día y gustos del usuario,
       cacheado 1 vez al día en `sentinelCache`.
 
-[ X] 4.2 IA Integrada en el Lector (`src/components/sentinel/ReaderModal.tsx`)
+[ X] 4.2 IA Integrada en el Lector (`src/components/sentinel/ReaderModal.tsx`) (Completado: `/api/sentinel/reader-ai`, tiempo de lectura, resumen en 3 claves y traducción al español)
     - Botón "Resumir en 3 claves", traducción in-app limpia de noticias en
       inglés al español y cálculo automático de tiempo estimado de lectura.
 
@@ -207,7 +207,7 @@ FASE 5: SINERGIA REAL CLARITY <-> SENTINEL (ECOSISTEMA INTEGRADO)
 ================================================================================
 Conectar las dos mitades de la app para que se potencien entre sí.
 
-[X ] 5.1 Cazador de Precios <-> Lista de Deseos (`/deseos`)
+[X ] 5.1 Cazador de Precios <-> Lista de Deseos (`/deseos`) (Completado: `+ Deseos` en Sentinel, impacto 30% 50/30/20 y botón `Rastrear precio` hacia `/sentinel`)
     - Enviar una oferta encontrada en Sentinel directo a `/deseos` con precio y
       enlace, y desde cada Deseo en Clarity ofrecer "Rastrear mejor precio en
       Sentinel".
@@ -234,7 +234,7 @@ FASE 6: BÓVEDA OSCURA - PRIVACIDAD REFORZADA, CURACIÓN Y REPRODUCCIÓN
 ================================================================================
 Elevar discreción, control de filtros y experiencia de reproducción privada.
 
-[ X] 6.1 Bloqueo Real con PIN / Biometría (WebAuthn) y Auto-Bloqueo
+[ X] 6.1 Bloqueo Real con PIN / Biometría (WebAuthn) y Auto-Bloqueo (Completado: PIN salted SHA-256, Passkey WebAuthn, auto-bloqueo por inactividad y cambio de pestaña)
     - Reemplazar el toggle booleano actual por PIN numérico o Passkey/biometría
       del dispositivo, sumando auto-bloqueo tras X minutos de inactividad o al
       perder foco la pestaña.
@@ -288,12 +288,12 @@ Ola 1 - Quick Wins (1 a 3 días, impacto inmediato con bajo esfuerzo) [COMPLETAD
   * 2.5 Command Palette global (`Ctrl+K`) usando `cmdk` ya instalado (Hecho; faltan voz y reporte anual)
   * 4.1 Morning Briefing dinámico real en Sentinel (Hecho)
 
-Ola 2 - Alto Impacto Diario (1 semana):
-  * 2.1 Tarjetas de Crédito y Compras en Cuotas
-  * 2.3 Motor de Recurrentes automático + billeteras + Web Push
-  * 4.2 Resumen y traducción IA dentro de `ReaderModal.tsx`
-  * 5.1 Conexión Cazador de Precios <-> Lista de Deseos
-  * 6.1 Bloqueo por PIN/Biometría y auto-bloqueo de Bóveda Oscura
+Ola 2 - Alto Impacto Diario (1 semana) [COMPLETADA]:
+  * 2.1 Tarjetas de Crédito y Compras en Cuotas (Hecho)
+  * 2.3 Motor de Recurrentes automático + billeteras + Web Push (Hecho)
+  * 4.2 Resumen y traducción IA dentro de `ReaderModal.tsx` (Hecho)
+  * 5.1 Conexión Cazador de Precios <-> Lista de Deseos (Hecho)
+  * 6.1 Bloqueo por PIN/Biometría y auto-bloqueo de Bóveda Oscura (Hecho)
 
 Ola 3 - Diferenciación Pro (2 semanas):
   * 3.1 Clarity AI Copilot v2 con Genkit Tools accionables

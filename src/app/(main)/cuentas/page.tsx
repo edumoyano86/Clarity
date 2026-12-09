@@ -1,7 +1,7 @@
 'use client';
 
 import { useCollection, useFirestore, useUser, useMemoFirebase } from "@/firebase";
-import { Account, Transaction } from "@/lib/definitions";
+import { Account, CreditCard, InstallmentPlan, RecurringTransaction, Transaction, WalletAccount } from "@/lib/definitions";
 import { AccountsManager } from "@/components/cuentas/accounts-manager";
 import { collection, query, orderBy } from "firebase/firestore";
 import { Loader2 } from "lucide-react";
@@ -22,6 +22,30 @@ export default function CuentasPage() {
     }, [firestore, user]);
     const { data: transactions, isLoading: loadingTransactions } = useCollection<Transaction>(transactionsQuery);
 
+    const creditCardsQuery = useMemoFirebase(() => {
+        if (!firestore || !user) return null;
+        return query(collection(firestore, 'users', user.uid, 'creditCards'), orderBy('createdAt', 'desc'));
+    }, [firestore, user]);
+    const { data: creditCards } = useCollection<CreditCard>(creditCardsQuery);
+
+    const installmentPlansQuery = useMemoFirebase(() => {
+        if (!firestore || !user) return null;
+        return query(collection(firestore, 'users', user.uid, 'installmentPlans'), orderBy('firstDueDate', 'asc'));
+    }, [firestore, user]);
+    const { data: installmentPlans } = useCollection<InstallmentPlan>(installmentPlansQuery);
+
+    const recurringQuery = useMemoFirebase(() => {
+        if (!firestore || !user) return null;
+        return collection(firestore, 'users', user.uid, 'recurringTransactions');
+    }, [firestore, user]);
+    const { data: recurringTransactions } = useCollection<RecurringTransaction>(recurringQuery);
+
+    const walletsQuery = useMemoFirebase(() => {
+        if (!firestore || !user) return null;
+        return collection(firestore, 'users', user.uid, 'wallets');
+    }, [firestore, user]);
+    const { data: wallets } = useCollection<WalletAccount>(walletsQuery);
+    
     if (loadingAccounts || loadingTransactions || isUserLoading || !user) {
         return (
             <div className="flex items-center justify-center min-h-[300px] text-muted-foreground gap-2">
@@ -35,6 +59,10 @@ export default function CuentasPage() {
         <AccountsManager
             accounts={accounts || []}
             transactions={transactions || []}
+            creditCards={creditCards || []}
+            installmentPlans={installmentPlans || []}
+            recurringTransactions={recurringTransactions || []}
+            wallets={wallets || []}
             userId={user.uid}
         />
     );

@@ -6,6 +6,8 @@ import { Header } from '@/components/sentinel/Header';
 import { Hub } from '@/components/sentinel/Hub';
 import { useUser, useFirestore } from '@/firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { loadSentinelUserSettings } from '@/lib/sentinel/savedItemsService';
+import { DEFAULT_VAULT_SECURITY, type VaultSecurityConfig } from '@/lib/sentinel/vaultSecurity';
 
 function readScopedBool(key: string, uid: string | undefined, fallback: boolean): boolean {
   if (typeof window === 'undefined') return fallback;
@@ -49,6 +51,19 @@ export default function SentinelPage() {
   const [isVaultLocked, setIsVaultLocked] = useState<boolean>(() =>
     readScopedBool('clarity_vault_locked', undefined, false)
   );
+  const [vaultSecurity, setVaultSecurity] = useState<VaultSecurityConfig>(DEFAULT_VAULT_SECURITY);
+
+  // Support deep links like /sentinel?category=Cazador%20de%20Precios&search=Aura
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const qCategory = sp.get('category')?.trim();
+      const qSearch = sp.get('search')?.trim();
+      if (qCategory) setActiveCategory(qCategory);
+      if (qSearch) setSearchQuery(qSearch);
+    } catch {}
+  }, []);
 
   // Sync user security settings from authenticated Firestore profile `users/{uid}`
   useEffect(() => {
@@ -80,6 +95,12 @@ export default function SentinelPage() {
           setPrivacyBlur(data.sentinelPrivacyBlur);
           writeScopedBool('clarity_vault_privacy_blur', uid, data.sentinelPrivacyBlur);
         }
+      })
+      .catch(() => {});
+
+    loadSentinelUserSettings({ uid, firestore })
+      .then((settings) => {
+        setVaultSecurity(settings.vaultSecurity);
       })
       .catch(() => {});
   }, [uid, firestore]);
@@ -147,6 +168,52 @@ export default function SentinelPage() {
     },
     [uid, persistUserSecurityFields]
   );
+
+  // Auto-lock Vault on tab switch or prolonged inactivity
+  useEffect(() => {
+    const viewingVault =
+      (activeCategory === 'Bóveda Oscura' || activeCategory === 'Bóveda') && !isVaultLocked;
+    if (!viewingVault) return;
+
+    const handleVisibilityChange = () => {
+      if (document.hidden && vaultSecurity.lockOnTabHide) {
+        handleLockVault();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (vaultSecurity.autoLockMinutes > 0) {
+        idleTimer = setTimeout(() => {
+          handleLockVault();
+        }, vaultSecurity.autoLockMinutes * 60_000);
+      }
+    };
+
+    if (vaultSecurity.autoLockMinutes > 0) {
+      resetIdleTimer();
+      window.addEventListener('mousemove', resetIdleTimer, { passive: true });
+      window.addEventListener('keydown', resetIdleTimer);
+      window.addEventListener('pointerdown', resetIdleTimer, { passive: true });
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (idleTimer) clearTimeout(idleTimer);
+      window.removeEventListener('mousemove', resetIdleTimer);
+      window.removeEventListener('keydown', resetIdleTimer);
+      window.removeEventListener('pointerdown', resetIdleTimer);
+    };
+  }, [
+    activeCategory,
+    isVaultLocked,
+    vaultSecurity.autoLockMinutes,
+    vaultSecurity.lockOnTabHide,
+    handleLockVault,
+  ]);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
@@ -224,6 +291,8 @@ export default function SentinelPage() {
             onUnlockVault={handleUnlockVault}
             onToggleVaultEnabled={handleToggleVaultEnabled}
             onRequireAgeReverify={handleRequireAgeReverify}
+            vaultSecurity={vaultSecurity}
+            onVaultSecurityChange={setVaultSecurity}
           />
         </div>
       </div>

@@ -24,7 +24,10 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { addDoc, collection } from 'firebase/firestore';
 import { useFirestore, useUser } from '@/firebase';
+import { useUserPreferences } from '@/context/user-preferences-context';
+import { parseDealPriceToArs } from '@/lib/wishlist-budget';
 import {
   DEFAULT_SPEED_DIALS,
   DEFAULT_VAULT_PREFERENCES,
@@ -38,6 +41,10 @@ import {
   saveVaultPreferences,
   updateSavedItemMetadata,
 } from '@/lib/sentinel/savedItemsService';
+import {
+  DEFAULT_VAULT_SECURITY,
+  type VaultSecurityConfig,
+} from '@/lib/sentinel/vaultSecurity';
 import { parseDurationToSeconds } from '@/lib/sentinel/vaultParsers';
 import { normalizeRecipeText } from '@/lib/sentinel/pastryMatcher';
 import {
@@ -124,6 +131,8 @@ export interface HubProps {
   onUnlockVault?: () => void;
   onToggleVaultEnabled?: (enabled: boolean) => void;
   onRequireAgeReverify?: () => void;
+  vaultSecurity?: VaultSecurityConfig;
+  onVaultSecurityChange?: (next: VaultSecurityConfig) => void;
 }
 
 export function Hub({
@@ -144,9 +153,12 @@ export function Hub({
   onUnlockVault = () => {},
   onToggleVaultEnabled,
   onRequireAgeReverify,
+  vaultSecurity: propVaultSecurity,
+  onVaultSecurityChange,
 }: HubProps) {
   const { user } = useUser();
   const firestore = useFirestore();
+  const { dollarRate } = useUserPreferences();
   const storageCtx = useMemo(
     () => ({ uid: user?.uid, firestore }),
     [user?.uid, firestore]
@@ -181,10 +193,13 @@ export function Hub({
   const [noteFolderInput, setNoteFolderInput] = useState('General');
   const [importModalOpen, setImportModalOpen] = useState(false);
 
-  // Unified Firestore settings (Speed Dials & Vault Prefs)
+  // Unified Firestore settings (Speed Dials, Vault Prefs & Security)
   const [speedDials, setSpeedDials] = useState<SpeedDialItem[]>(DEFAULT_SPEED_DIALS);
   const [vaultPreferences, setVaultPreferences] = useState<VaultPreferences>(DEFAULT_VAULT_PREFERENCES);
+  const [localVaultSecurity, setLocalVaultSecurity] = useState<VaultSecurityConfig>(DEFAULT_VAULT_SECURITY);
   const [vaultPrefsModalOpen, setVaultPrefsModalOpen] = useState(false);
+
+  const effectiveVaultSecurity = propVaultSecurity || localVaultSecurity;
 
   // Channel filters
   const [newsCountry, setNewsCountry] = useState('mundial');
@@ -226,6 +241,11 @@ export function Hub({
     setTimeout(() => setToastMessage(''), ms);
   }, []);
 
+  const onVaultSecurityChangeRef = useRef(onVaultSecurityChange);
+  useEffect(() => {
+    onVaultSecurityChangeRef.current = onVaultSecurityChange;
+  }, [onVaultSecurityChange]);
+
   // Load unified Firestore user settings when UID or Firestore changes
   useEffect(() => {
     let active = true;
@@ -234,6 +254,8 @@ export function Hub({
         if (!active) return;
         setSpeedDials(settings.speedDials);
         setVaultPreferences(settings.vaultPreferences);
+        setLocalVaultSecurity(settings.vaultSecurity);
+        onVaultSecurityChangeRef.current?.(settings.vaultSecurity);
         setFollowedCreators(settings.followedCreators || []);
         if (settings.vaultPreferences.provider) {
           setVaultProvider(settings.vaultPreferences.provider);
@@ -726,6 +748,33 @@ export function Hub({
     showToast('Canal eliminado de seguidos', 2000);
   };
 
+  const handleSendDealToWishlist = async (item: FeedItem) => {
+    if (!firestore || !user?.uid) {
+      showToast('Inicia sesión para guardar deseos en Clarity', 2500);
+      return;
+    }
+
+    const estimatedPrice = parseDealPriceToArs(item.price, dollarRate);
+    try {
+      await addDoc(collection(firestore, 'users', user.uid, 'wishlist'), {
+        title: (item.title || 'Oferta de Sentinel').slice(0, 140),
+        estimatedPrice,
+        priority: 'media',
+        category: 'Sentinel Ofertas',
+        url: item.url || item.url_origen || '',
+        notes: item.merchant
+          ? `Detectado en ${item.merchant} (${item.price || 'Ver precio en enlace'})`
+          : item.description?.slice(0, 180) || '',
+        completed: false,
+        createdAt: Date.now(),
+      });
+      showToast(`✨ Agregado "${item.title.slice(0, 35)}" a tu Lista de Deseos`, 3000);
+    } catch (err) {
+      console.error('Error enviando oferta a Deseos:', err);
+      showToast('No se pudo agregar a la Lista de Deseos', 2500);
+    }
+  };
+
   const handleImportUrl = async (item: FeedItem, openImmediately: boolean) => {
     const savedRecord = await saveItemToStorage(item, storageCtx);
     const itemUrl = savedRecord.url || savedRecord.url_origen || '';
@@ -1171,6 +1220,11 @@ export function Hub({
           }
         }}
         currentPreferences={vaultPreferences}
+        vaultSecurity={effectiveVaultSecurity}
+        onSaveSecurity={(nextSec) => {
+          setLocalVaultSecurity(nextSec);
+          onVaultSecurityChange?.(nextSec);
+        }}
       />
 
       {isVault && !isAdultVerified && (
@@ -1184,6 +1238,7 @@ export function Hub({
         <VaultLockedCard
           onBackToNews={() => onSelectCategory('Noticias')}
           onUnlock={onUnlockVault}
+          securityConfig={effectiveVaultSecurity}
         />
       )}
 
@@ -1296,6 +1351,7 @@ export function Hub({
                           setVideoModalOpen(true);
                         }}
                         onEditNotes={handleOpenNoteEditor}
+                        onSendToWishlist={user?.uid ? handleSendDealToWishlist : undefined}
                       />
                     </div>
                   );

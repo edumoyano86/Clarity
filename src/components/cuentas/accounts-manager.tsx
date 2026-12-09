@@ -3,7 +3,7 @@
 import React, { Fragment, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHeader, TableRow, TableHead } from "@/components/ui/table";
-import { Account, Transaction } from "@/lib/definitions";
+import { Account, CreditCard as CreditCardType, InstallmentPlan, RecurringTransaction, Transaction, WalletAccount } from "@/lib/definitions";
 import { ManagerPage } from '../shared/manager-page';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog';
 import { AccountForm } from './account-form';
@@ -23,6 +23,7 @@ import {
   RotateCcw,
   Download,
   Calendar,
+  CreditCard,
 } from 'lucide-react';
 import { exportAccountsToCsv } from '@/lib/export-utils';
 import {
@@ -42,6 +43,8 @@ import { Progress } from '../ui/progress';
 import { PaymentDialog } from './payment-dialog';
 import { DebtPayoffStrategy } from './debt-payoff-strategy';
 import { BillsCalendarTimeline } from './bills-calendar-timeline';
+import { CreditCardsManager } from './credit-cards-manager';
+import { generateInstallmentSchedule } from '@/lib/credit-cards';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 
@@ -52,19 +55,36 @@ const formatCurrency = (amount: number) => {
 interface AccountsManagerProps {
   accounts: Account[];
   transactions?: Transaction[];
+  creditCards?: CreditCardType[];
+  installmentPlans?: InstallmentPlan[];
+  recurringTransactions?: RecurringTransaction[];
+  wallets?: WalletAccount[];
   userId: string;
 }
 
 type FilterView = 'todas' | 'pendientes' | 'saldadas';
 
-export function AccountsManager({ accounts, transactions = [], userId }: AccountsManagerProps) {
+export function AccountsManager({
+  accounts,
+  transactions = [],
+  creditCards = [],
+  installmentPlans = [],
+  recurringTransactions = [],
+  wallets = [],
+  userId,
+}: AccountsManagerProps) {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isAlertOpen, setIsAlertOpen] = useState(false);
   const [isPaymentDialogOpen, setIsPaymentDialogOpen] = useState(false);
   const [accountToPay, setAccountToPay] = useState<Account | undefined>(undefined);
   const [accountToDelete, setAccountToDelete] = useState<Account | null>(null);
   const [filterView, setFilterView] = useState<FilterView>('todas');
-  const [activeViewMode, setActiveViewMode] = useState<'tabla' | 'calendario'>('tabla');
+  const [activeViewMode, setActiveViewMode] = useState<'tabla' | 'calendario' | 'tarjetas'>('tabla');
+
+  const scheduledInstallments = useMemo(
+    () => generateInstallmentSchedule(installmentPlans, creditCards),
+    [installmentPlans, creditCards]
+  );
 
   // State for expanded rows in table (to view payments inline)
   const [expandedAccountIds, setExpandedAccountIds] = useState<Set<string>>(new Set());
@@ -321,9 +341,9 @@ export function AccountsManager({ accounts, transactions = [], userId }: Account
         {/* Debt Payoff Plan (Bola de nieve vs Avalancha) */}
         <DebtPayoffStrategy accounts={accounts} onPayAccount={handleOpenPaymentDialog} />
 
-        {/* Selector de Modo de Vista: Tabla vs Calendario de Vencimientos */}
+        {/* Selector de Modo de Vista: Tabla vs Calendario de Vencimientos vs Tarjetas */}
         <div className="flex flex-wrap items-center justify-between gap-3 p-2 rounded-xl border bg-muted/20">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant={activeViewMode === 'tabla' ? 'default' : 'ghost'}
               size="sm"
@@ -342,16 +362,38 @@ export function AccountsManager({ accounts, transactions = [], userId }: Account
               <Calendar className="h-3.5 w-3.5" />
               Calendario de Vencimientos del Mes
             </Button>
+            <Button
+              variant={activeViewMode === 'tarjetas' ? 'default' : 'ghost'}
+              size="sm"
+              onClick={() => setActiveViewMode('tarjetas')}
+              className="h-8 text-xs gap-1.5"
+            >
+              <CreditCard className="h-3.5 w-3.5" />
+              Tarjetas y Cuotas ({creditCards.length})
+            </Button>
           </div>
           <span className="text-xs text-muted-foreground hidden sm:inline">
-            {activeViewMode === 'tabla' ? `${displayedAccounts.length} cuentas en vista` : 'Vista mensual de compromisos'}
+            {activeViewMode === 'tabla'
+              ? `${displayedAccounts.length} cuentas en vista`
+              : activeViewMode === 'tarjetas'
+                ? `${installmentPlans.length} compras en cuotas`
+                : 'Vista mensual de compromisos'}
           </span>
         </div>
 
         {activeViewMode === 'calendario' ? (
           <BillsCalendarTimeline
             accounts={accounts}
+            recurring={recurringTransactions}
+            scheduledInstallments={scheduledInstallments}
             onPayAccount={handleOpenPaymentDialog}
+          />
+        ) : activeViewMode === 'tarjetas' ? (
+          <CreditCardsManager
+            userId={userId}
+            cards={creditCards}
+            plans={installmentPlans}
+            wallets={wallets}
           />
         ) : (
           <Card>

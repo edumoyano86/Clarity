@@ -9,10 +9,22 @@ import {
   SlidersHorizontal,
   Compass,
   Globe,
+  KeyRound,
+  Fingerprint,
+  Clock,
 } from 'lucide-react';
 import { useFirestore, useUser } from '@/firebase';
-import { saveVaultPreferences } from '@/lib/sentinel/savedItemsService';
+import { saveVaultPreferences, saveVaultSecurityConfig } from '@/lib/sentinel/savedItemsService';
 import type { VaultOrientation, VaultPreferences, VaultProviderId } from '@/lib/sentinel/types';
+import {
+  createVaultPinCredentials,
+  DEFAULT_VAULT_SECURITY,
+  isWebAuthnPlatformSupported,
+  registerVaultBiometricPasskey,
+  sanitizeVaultSecurityConfig,
+  type VaultAutoLockMinutes,
+  type VaultSecurityConfig,
+} from '@/lib/sentinel/vaultSecurity';
 
 const PROVIDERS: Array<{ id: VaultProviderId; label: string }> = [
   { id: 'all', label: 'Todas las fuentes' },
@@ -54,6 +66,8 @@ export interface VaultPreferencesModalProps {
   onDisableVault?: () => void;
   onRequireAgeReverify?: () => void;
   currentPreferences?: VaultPreferences;
+  vaultSecurity?: VaultSecurityConfig;
+  onSaveSecurity?: (next: VaultSecurityConfig) => void;
 }
 
 export function VaultPreferencesModal({
@@ -63,6 +77,8 @@ export function VaultPreferencesModal({
   onDisableVault,
   onRequireAgeReverify,
   currentPreferences,
+  vaultSecurity,
+  onSaveSecurity,
 }: VaultPreferencesModalProps) {
   const { user } = useUser();
   const firestore = useFirestore();
@@ -75,6 +91,13 @@ export function VaultPreferencesModal({
   const [tagInput, setTagInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  const [secConfig, setSecConfig] = useState<VaultSecurityConfig>(() =>
+    sanitizeVaultSecurityConfig(vaultSecurity || DEFAULT_VAULT_SECURITY)
+  );
+  const [pinDraft, setPinDraft] = useState('');
+  const [secFeedback, setSecFeedback] = useState<string | null>(null);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+
   useEffect(() => {
     if (currentPreferences) {
       setProvider(normalizeProviderId(currentPreferences.provider));
@@ -82,6 +105,12 @@ export function VaultPreferencesModal({
       setTags(currentPreferences.tags || ['Amateur', 'HD 4K']);
     }
   }, [currentPreferences]);
+
+  useEffect(() => {
+    if (vaultSecurity) {
+      setSecConfig(sanitizeVaultSecurityConfig(vaultSecurity));
+    }
+  }, [vaultSecurity]);
 
   if (!isOpen) return null;
 
@@ -109,6 +138,8 @@ export function VaultPreferencesModal({
 
     try {
       await saveVaultPreferences(prefs, { uid: user?.uid, firestore });
+      const savedSec = await saveVaultSecurityConfig(secConfig, { uid: user?.uid, firestore });
+      if (onSaveSecurity) onSaveSecurity(savedSec);
     } catch (err) {
       console.warn('Error al guardar preferencias en Firestore:', err);
     } finally {
@@ -117,6 +148,76 @@ export function VaultPreferencesModal({
 
     if (onSave) onSave(prefs);
     onClose();
+  }
+
+  async function handleApplyPin() {
+    setSecFeedback(null);
+    try {
+      const creds = await createVaultPinCredentials(pinDraft);
+      const next: VaultSecurityConfig = {
+        ...secConfig,
+        pinHash: creds.pinHash,
+        pinSalt: creds.pinSalt,
+      };
+      const saved = await saveVaultSecurityConfig(next, { uid: user?.uid, firestore });
+      setSecConfig(saved);
+      if (onSaveSecurity) onSaveSecurity(saved);
+      setPinDraft('');
+      setSecFeedback('✅ PIN activado correctamente.');
+    } catch (err) {
+      setSecFeedback(err instanceof Error ? err.message : 'PIN inválido.');
+    }
+  }
+
+  async function handleRemovePin() {
+    setSecFeedback(null);
+    const next: VaultSecurityConfig = {
+      autoLockMinutes: secConfig.autoLockMinutes,
+      lockOnTabHide: secConfig.lockOnTabHide,
+      ...(secConfig.webAuthnCredentialId
+        ? { webAuthnCredentialId: secConfig.webAuthnCredentialId }
+        : {}),
+    };
+    const saved = await saveVaultSecurityConfig(next, { uid: user?.uid, firestore });
+    setSecConfig(saved);
+    if (onSaveSecurity) onSaveSecurity(saved);
+    setSecFeedback('PIN eliminado.');
+  }
+
+  async function handleToggleBiometrics() {
+    setSecFeedback(null);
+    if (secConfig.webAuthnCredentialId) {
+      const next: VaultSecurityConfig = {
+        ...secConfig,
+        webAuthnCredentialId: undefined,
+      };
+      const saved = await saveVaultSecurityConfig(next, { uid: user?.uid, firestore });
+      setSecConfig(saved);
+      if (onSaveSecurity) onSaveSecurity(saved);
+      setSecFeedback('Desbloqueo biométrico desactivado.');
+      return;
+    }
+
+    setBiometricBusy(true);
+    try {
+      const credentialId = await registerVaultBiometricPasskey(
+        user?.email || user?.uid || 'clarity-vault-user'
+      );
+      const next: VaultSecurityConfig = {
+        ...secConfig,
+        webAuthnCredentialId: credentialId,
+      };
+      const saved = await saveVaultSecurityConfig(next, { uid: user?.uid, firestore });
+      setSecConfig(saved);
+      if (onSaveSecurity) onSaveSecurity(saved);
+      setSecFeedback('✅ Biometría / Passkey registrada correctamente.');
+    } catch (err) {
+      setSecFeedback(
+        err instanceof Error ? err.message : 'No se pudo activar la biometría.'
+      );
+    } finally {
+      setBiometricBusy(false);
+    }
   }
 
   function handleLockWithVerification() {
@@ -283,7 +384,113 @@ export function VaultPreferencesModal({
             </div>
           </div>
 
-          {/* 4. Control del Canal */}
+          {/* 4. Seguridad Real: PIN, Biometría y Auto-bloqueo */}
+          <div className="pt-3 border-t border-white/5 space-y-3">
+            <label className="text-xs font-mono uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-rose-400" />
+              Seguridad de Bóveda (PIN, Biometría y Auto-bloqueo)
+            </label>
+
+            <div className="p-3.5 rounded-2xl bg-zinc-900/70 border border-white/5 space-y-3">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={pinDraft}
+                  onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ''))}
+                  placeholder={secConfig.pinHash ? 'Nuevo PIN (4-8 dígitos)' : 'Crear PIN (4-8 dígitos)'}
+                  className="flex-1 bg-zinc-950/80 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500/60"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleApplyPin()}
+                  disabled={pinDraft.length < 4}
+                  className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 disabled:opacity-40 text-rose-200 border border-rose-500/40 text-xs font-semibold transition-colors"
+                >
+                  {secConfig.pinHash ? 'Cambiar PIN' : 'Activar PIN'}
+                </button>
+                {secConfig.pinHash && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemovePin()}
+                    className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs border border-white/10 transition-colors"
+                  >
+                    Quitar PIN
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="space-y-1">
+                  <span className="text-[11px] text-zinc-400 flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-rose-400" />
+                    Auto-bloqueo por inactividad:
+                  </span>
+                  <select
+                    value={String(secConfig.autoLockMinutes)}
+                    onChange={(e) =>
+                      setSecConfig((prev) => ({
+                        ...prev,
+                        autoLockMinutes: Number(e.target.value) as VaultAutoLockMinutes,
+                      }))
+                    }
+                    className="w-full bg-zinc-950 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-zinc-200"
+                  >
+                    <option value="0">Desactivado</option>
+                    <option value="5">5 minutos</option>
+                    <option value="15">15 minutos</option>
+                    <option value="30">30 minutos</option>
+                  </select>
+                </div>
+
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-950/60 border border-white/5 cursor-pointer self-end">
+                  <span className="text-[11px] text-zinc-300">Bloquear al cambiar de pestaña</span>
+                  <input
+                    type="checkbox"
+                    checked={secConfig.lockOnTabHide}
+                    onChange={(e) =>
+                      setSecConfig((prev) => ({ ...prev, lockOnTabHide: e.target.checked }))
+                    }
+                    className="accent-rose-500 w-4 h-4"
+                  />
+                </label>
+              </div>
+
+              {isWebAuthnPlatformSupported() && (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
+                  <span className="text-[11px] text-zinc-400">
+                    Biometría del dispositivo / Passkey (WebAuthn)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={biometricBusy}
+                    onClick={() => void handleToggleBiometrics()}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${
+                      secConfig.webAuthnCredentialId
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                        : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border-white/10'
+                    }`}
+                  >
+                    <Fingerprint className="w-3.5 h-3.5" />
+                    <span>
+                      {biometricBusy
+                        ? 'Esperando...'
+                        : secConfig.webAuthnCredentialId
+                          ? 'Biometría Activa (Quitar)'
+                          : 'Activar Biometría'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {secFeedback && (
+                <p className="text-[11px] text-rose-300 font-medium">{secFeedback}</p>
+              )}
+            </div>
+          </div>
+
+          {/* 5. Control del Canal */}
           <div className="pt-3 border-t border-white/5 space-y-2">
             <label className="text-xs font-mono uppercase tracking-wider text-zinc-400 block">
               Control del Canal (+18)

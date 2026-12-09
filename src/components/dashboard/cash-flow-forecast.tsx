@@ -13,7 +13,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { Transaction, Account, RecurringTransaction } from '@/lib/definitions';
+import { Transaction, Account, RecurringTransaction, CreditCard, InstallmentPlan } from '@/lib/definitions';
 import { calculateCashFlowForecast } from '@/lib/cash-flow';
 import {
   TrendingUp,
@@ -33,6 +33,8 @@ interface CashFlowForecastProps {
   transactions: Transaction[];
   accounts: Account[];
   recurring: RecurringTransaction[];
+  creditCards?: CreditCard[];
+  installmentPlans?: InstallmentPlan[];
 }
 
 const formatCurrency = (amount: number) => {
@@ -43,16 +45,24 @@ const formatCurrency = (amount: number) => {
   }).format(amount);
 };
 
-export function CashFlowForecastCard({ transactions, accounts, recurring }: CashFlowForecastProps) {
+export function CashFlowForecastCard({
+  transactions,
+  accounts,
+  recurring,
+  creditCards = [],
+  installmentPlans = [],
+}: CashFlowForecastProps) {
   const forecast = useMemo(() => {
     return calculateCashFlowForecast({
       transactions,
       accounts,
       recurring,
+      creditCards,
+      installmentPlans,
       now: new Date(),
       targetSavingsPercent: 0.20,
     });
-  }, [transactions, accounts, recurring]);
+  }, [transactions, accounts, recurring, creditCards, installmentPlans]);
 
   const getStatusBadge = () => {
     switch (forecast.status) {
@@ -157,6 +167,9 @@ export function CashFlowForecastCard({ transactions, accounts, recurring }: Cash
             </p>
             <p className="text-[11px] text-muted-foreground mt-0.5">
               Cuentas ({formatCurrency(forecast.remainingCommittedBills)}) + Recurrentes
+              {forecast.remainingCardInstallments && forecast.remainingCardInstallments > 0
+                ? ` + Cuotas (${formatCurrency(forecast.remainingCardInstallments)})`
+                : ''}
             </p>
           </div>
 

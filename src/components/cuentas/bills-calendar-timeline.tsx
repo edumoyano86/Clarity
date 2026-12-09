@@ -4,12 +4,13 @@ import React, { useState, useMemo } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Account, RecurringTransaction } from '@/lib/definitions';
+import { Account, RecurringTransaction, ScheduledInstallment } from '@/lib/definitions';
 import {
   startOfMonth,
   endOfMonth,
   startOfWeek,
   endOfWeek,
+  startOfToday,
   eachDayOfInterval,
   isSameMonth,
   isSameDay,
@@ -36,6 +37,7 @@ import {
 interface BillsCalendarTimelineProps {
   accounts: Account[];
   recurring?: RecurringTransaction[];
+  scheduledInstallments?: ScheduledInstallment[];
   onPayAccount?: (account: Account) => void;
 }
 
@@ -47,7 +49,12 @@ const formatCurrency = (amount: number) => {
   }).format(amount);
 };
 
-export function BillsCalendarTimeline({ accounts, recurring = [], onPayAccount }: BillsCalendarTimelineProps) {
+export function BillsCalendarTimeline({
+  accounts,
+  recurring = [],
+  scheduledInstallments = [],
+  onPayAccount,
+}: BillsCalendarTimelineProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDay, setSelectedDay] = useState<Date>(new Date());
 
@@ -84,9 +91,22 @@ export function BillsCalendarTimeline({ accounts, recurring = [], onPayAccount }
     return map;
   }, [recurring]);
 
+  // Mapeo de cuotas de tarjeta impagas por día
+  const installmentsByDay = useMemo(() => {
+    const map = new Map<string, ScheduledInstallment[]>();
+    scheduledInstallments.forEach((inst) => {
+      if (inst.isPaid) return;
+      const dateKey = format(new Date(inst.dueDate), 'yyyy-MM-dd');
+      const list = map.get(dateKey) || [];
+      list.push(inst);
+      map.set(dateKey, list);
+    });
+    return map;
+  }, [scheduledInstallments]);
+
   // Resumen de la semana actual
-  const today = new Date();
-  const next7DaysEnd = addDays(today, 7);
+  const today = useMemo(() => startOfToday(), []);
+  const next7DaysEnd = useMemo(() => addDays(today, 7), [today]);
 
   const thisWeekDueAccounts = useMemo(() => {
     return accounts.filter((acc) => {
@@ -96,14 +116,28 @@ export function BillsCalendarTimeline({ accounts, recurring = [], onPayAccount }
     });
   }, [accounts, today, next7DaysEnd]);
 
+  const thisWeekInstallments = useMemo(() => {
+    return scheduledInstallments.filter((inst) => {
+      if (inst.isPaid) return false;
+      const due = new Date(inst.dueDate);
+      return (isAfter(due, today) || isSameDay(due, today)) && isBefore(due, next7DaysEnd);
+    });
+  }, [scheduledInstallments, today, next7DaysEnd]);
+
   const thisWeekDueTotal = useMemo(() => {
-    return thisWeekDueAccounts.reduce((sum, acc) => sum + Math.max(0, acc.amount - acc.paidAmount), 0);
-  }, [thisWeekDueAccounts]);
+    const billsSum = thisWeekDueAccounts.reduce(
+      (sum, acc) => sum + Math.max(0, acc.amount - acc.paidAmount),
+      0
+    );
+    const instSum = thisWeekInstallments.reduce((sum, inst) => sum + inst.amount, 0);
+    return billsSum + instSum;
+  }, [thisWeekDueAccounts, thisWeekInstallments]);
 
   // Cuentas del día seleccionado
   const selectedDayKey = format(selectedDay, 'yyyy-MM-dd');
   const selectedDayAccounts = accountsByDay.get(selectedDayKey) || [];
   const selectedDayRecurring = recurringByDay.get(selectedDayKey) || [];
+  const selectedDayInstallments = installmentsByDay.get(selectedDayKey) || [];
 
   const handlePrevMonth = () => {
     setCurrentDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
@@ -145,13 +179,24 @@ export function BillsCalendarTimeline({ accounts, recurring = [], onPayAccount }
         </div>
 
         {/* Banner de Esta Semana */}
-        {thisWeekDueAccounts.length > 0 && (
+        {(thisWeekDueAccounts.length > 0 || thisWeekInstallments.length > 0) && (
           <div className="mt-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
               <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <span>
-                <strong>Atención:</strong> Esta semana vencen <strong>{thisWeekDueAccounts.length} cuentas</strong> por un total de{' '}
-                <strong>{formatCurrency(thisWeekDueTotal)}</strong>.
+                <strong>Atención:</strong> Esta semana vencen{' '}
+                {thisWeekDueAccounts.length > 0 && (
+                  <>
+                    <strong>{thisWeekDueAccounts.length} cuentas</strong>
+                    {thisWeekInstallments.length > 0 ? ' y ' : ' '}
+                  </>
+                )}
+                {thisWeekInstallments.length > 0 && (
+                  <>
+                    <strong>{thisWeekInstallments.length} cuotas</strong>{' '}
+                  </>
+                )}
+                por un total de <strong>{formatCurrency(thisWeekDueTotal)}</strong>.
               </span>
             </div>
             <span className="text-amber-700 dark:text-amber-300 font-medium shrink-0">
@@ -181,10 +226,11 @@ export function BillsCalendarTimeline({ accounts, recurring = [], onPayAccount }
 
             const dayAccounts = accountsByDay.get(dateKey) || [];
             const dayRecurring = recurringByDay.get(dateKey) || [];
+            const dayInstallments = installmentsByDay.get(dateKey) || [];
 
-            const pendingCount = dayAccounts.filter(
-              (a) => a.status === 'pendiente' && a.paidAmount < a.amount
-            ).length;
+            const pendingCount =
+              dayAccounts.filter((a) => a.status === 'pendiente' && a.paidAmount < a.amount)
+                .length + dayInstallments.length;
             const paidCount = dayAccounts.filter(
               (a) => a.status === 'pagada' || a.paidAmount >= a.amount
             ).length;
@@ -249,6 +295,16 @@ export function BillsCalendarTimeline({ accounts, recurring = [], onPayAccount }
                       {dayRecurring[0].description}
                     </div>
                   )}
+
+                  {dayInstallments.slice(0, 1).map((inst) => (
+                    <div
+                      key={`${inst.planId}-${inst.installmentNumber}`}
+                      className="text-[10px] px-1 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 truncate font-medium"
+                      title={`${inst.cardName} · ${inst.description} (${inst.installmentNumber}/${inst.totalInstallments}): ${formatCurrency(inst.amount)}`}
+                    >
+                      {inst.description} {inst.installmentNumber}/{inst.totalInstallments}
+                    </div>
+                  ))}
                 </div>
               </div>
             );
@@ -263,13 +319,15 @@ export function BillsCalendarTimeline({ accounts, recurring = [], onPayAccount }
               Compromisos del {format(selectedDay, "EEEE d 'de' MMMM", { locale: es })}
             </h4>
             <Badge variant="outline" className="text-xs">
-              {selectedDayAccounts.length + selectedDayRecurring.length} registros
+              {selectedDayAccounts.length + selectedDayRecurring.length + selectedDayInstallments.length} registros
             </Badge>
           </div>
 
-          {selectedDayAccounts.length === 0 && selectedDayRecurring.length === 0 ? (
+          {selectedDayAccounts.length === 0 &&
+          selectedDayRecurring.length === 0 &&
+          selectedDayInstallments.length === 0 ? (
             <p className="text-xs text-muted-foreground italic py-3 text-center">
-              No hay vencimientos de cuentas ni débitos programados para este día.
+              No hay vencimientos de cuentas, cuotas ni débitos programados para este día.
             </p>
           ) : (
             <div className="grid gap-2 sm:grid-cols-2">
@@ -338,6 +396,26 @@ export function BillsCalendarTimeline({ accounts, recurring = [], onPayAccount }
                   </div>
                   <Badge variant="outline" className="text-amber-600 border-amber-500/30 text-[11px]">
                     Recurrente
+                  </Badge>
+                </div>
+              ))}
+
+              {selectedDayInstallments.map((inst) => (
+                <div
+                  key={`${inst.planId}-${inst.installmentNumber}`}
+                  className="p-3 rounded-lg border bg-violet-500/5 border-violet-500/20 flex items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                      <CreditCard className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                      {inst.description} (Cuota {inst.installmentNumber}/{inst.totalInstallments})
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {inst.cardName} · Monto: <strong>{formatCurrency(inst.amount)}</strong>
+                    </p>
+                  </div>
+                  <Badge variant="outline" className="text-violet-600 border-violet-500/30 text-[11px]">
+                    Tarjeta
                   </Badge>
                 </div>
               ))}
