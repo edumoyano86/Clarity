@@ -143,6 +143,7 @@ ${inbound.message ? `Mensaje del usuario: "${inbound.message}"` : 'Analiza el ar
     });
 
     const aiRes = await resilientGenerate({
+      tier: 'lite',
       system: prompt,
       messages: [{ role: 'user', content: userContentParts }],
       output: { schema: BotParseOutputSchema },

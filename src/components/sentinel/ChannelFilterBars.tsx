@@ -9,6 +9,7 @@ import {
   Search,
   BookmarkCheck,
   Download,
+  Rss,
   X,
 } from 'lucide-react';
 
@@ -49,6 +50,8 @@ export function NewsFilterBar({
   onLanguageChange,
   newsSort,
   onSortChange,
+  customFeedsCount = 0,
+  onOpenCustomFeeds,
 }: {
   newsCountry: string;
   onCountryChange: (val: string) => void;
@@ -58,6 +61,8 @@ export function NewsFilterBar({
   onLanguageChange: (val: string) => void;
   newsSort: string;
   onSortChange: (val: string) => void;
+  customFeedsCount?: number;
+  onOpenCustomFeeds?: () => void;
 }) {
   return (
     <section className="p-4 sm:p-5 rounded-2xl bg-zinc-900/80 border border-cyan-500/20 backdrop-blur-md space-y-4">
@@ -167,6 +172,22 @@ export function NewsFilterBar({
             ))}
           </div>
         </div>
+
+        {onOpenCustomFeeds && (
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 block">
+              Fuentes Propias:
+            </span>
+            <button
+              type="button"
+              onClick={onOpenCustomFeeds}
+              className="px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-xs font-semibold flex items-center gap-1.5 transition-all"
+            >
+              <Rss className="w-3.5 h-3.5" />
+              <span>+ Mis RSS ({customFeedsCount})</span>
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -418,6 +439,13 @@ export function SavedCollectionBar({
   savedFolderFilter = 'Todas',
   availableFolders = [],
   onSelectFolder,
+  savedSearchQuery = '',
+  onSavedSearchChange,
+  savedReadFilter = 'all',
+  onSelectReadFilter,
+  savedTagFilter = 'Todas',
+  availableTags = [],
+  onSelectTagFilter,
   onOpenImport,
   onExportJson,
 }: {
@@ -426,6 +454,13 @@ export function SavedCollectionBar({
   savedFolderFilter?: string;
   availableFolders?: string[];
   onSelectFolder?: (folder: string) => void;
+  savedSearchQuery?: string;
+  onSavedSearchChange?: (val: string) => void;
+  savedReadFilter?: 'all' | 'unread' | 'read';
+  onSelectReadFilter?: (val: 'all' | 'unread' | 'read') => void;
+  savedTagFilter?: string;
+  availableTags?: string[];
+  onSelectTagFilter?: (tag: string) => void;
   onOpenImport?: () => void;
   onExportJson: () => void;
 }) {
@@ -475,6 +510,57 @@ export function SavedCollectionBar({
         </div>
       </div>
 
+      {(onSavedSearchChange || onSelectReadFilter) && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-white/5">
+          {onSavedSearchChange && (
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={savedSearchQuery}
+                onChange={(e) => onSavedSearchChange(e.target.value)}
+                placeholder="Buscar en títulos, notas personales, etiquetas o texto guardado..."
+                className="w-full bg-zinc-950/80 border border-white/10 rounded-xl pl-9 pr-8 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-cyan-400"
+              />
+              {savedSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => onSavedSearchChange('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {onSelectReadFilter && (
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-950/80 border border-white/5 shrink-0">
+              {(
+                [
+                  { id: 'all', label: 'Todos' },
+                  { id: 'unread', label: 'Pendientes' },
+                  { id: 'read', label: 'Leídos' },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onSelectReadFilter(st.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                    savedReadFilter === st.id
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {onSelectFolder && availableFolders.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5">
           <span className="text-[11px] font-mono text-zinc-500 mr-1">Carpetas:</span>
@@ -490,6 +576,26 @@ export function SavedCollectionBar({
               }`}
             >
               📁 {f}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {onSelectTagFilter && availableTags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="text-[11px] font-mono text-zinc-500 mr-1">Etiquetas:</span>
+          {['Todas', ...availableTags.slice(0, 14)].map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => onSelectTagFilter(tag)}
+              className={`px-2 py-0.5 rounded-md text-[11px] border transition-colors ${
+                savedTagFilter === tag
+                  ? 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40 font-semibold'
+                  : 'bg-zinc-950/70 text-zinc-400 hover:text-white border-white/5'
+              }`}
+            >
+              {tag === 'Todas' ? 'Todas' : `#${tag}`}
             </button>
           ))}
         </div>

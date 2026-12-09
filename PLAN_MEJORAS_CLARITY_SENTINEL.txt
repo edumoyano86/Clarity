@@ -128,7 +128,7 @@ Herramientas financieras clave para uso diario realista en Argentina y LATAM.
     - Agregar alertas de precio objetivo y sugerencias de rebalanceo según el
       perfil de riesgo del usuario.
 
-[X ] 2.5 UX de Fricción Cero: Command Palette (`Ctrl+K`), Carga por Voz y Anual (Command Palette `Ctrl+K` completado; pendientes dictado por voz y reporte anual)
+[X ] 2.5 UX de Fricción Cero: Command Palette (`Ctrl+K`), Carga por Voz y Anual (Completado: Command Palette `Ctrl+K`, dictado por voz `VoiceExpenseButton` + `/api/transacciones/voice-parse` y Reporte Anual PDF / Excel XML multi-hoja)
     - Implementar buscador y lanzador global con `Ctrl+K` / `⌘+K` usando `cmdk`
       (ya instalado en `package.json`) para ir a módulos, buscar gastos o crear
       un movimiento rápido desde cualquier pantalla.
@@ -164,7 +164,7 @@ Pasar de IA consultiva y sincronización simulada a automatización real.
     - En `src/app/api/bot/webhook/route.ts`, sumar verificación nativa de firma
       de webhooks de Telegram/Meta, soporte para fotos de tickets y notas de voz.
 
-[X ] 3.4 Gobernanza y Control de Costos de IA
+[X ] 3.4 Gobernanza y Control de Costos de IA (Completado: `ai-governance.ts`, caché por fingerprint en Reporte Mensual, alerta preventiva 402/cuota y enrutamiento a tier `lite` para OCR/voz/extracciones)
     - Cachear análisis y reportes mensuales repetidos si no hubo movimientos
       nuevos, mostrar alerta preventiva ante cuota baja o error 402 y enrutar
       extracciones simples a modelos livianos dejando los pesados para asesoría.
@@ -191,7 +191,7 @@ Convertir el hub de contenido en un lector y laboratorio culinario de nivel pro.
       (sin TACC, sin lactosa, versión vegana) y guardado de "Mis versiones y
       notas de horneado".
 
-[ X] 4.4 Fuentes RSS y Canales Personalizados por Usuario
+[ X] 4.4 Fuentes RSS y Canales Personalizados por Usuario (Completado: `validateCustomRssUrl` anti-SSRF + `/api/sentinel/custom-feeds`, multi-etiquetas, full-text search y estado `Pendiente / Leído`)
     - Permitir agregar blogs, diarios o feeds RSS propios validados contra las
       reglas anti-SSRF de `src/lib/sentinel/securityCore.ts`.
     - Etiquetas múltiples en colección guardada, buscador full-text sobre
@@ -224,7 +224,7 @@ Conectar las dos mitades de la app para que se potencien entre sí.
       con Sentinel Noticias/Finanzas para mostrar un bloque contextual con
       novedades relevantes de tus tenencias.
 
-[X] 5.4 Backup Unificado de Soberanía Total
+[X] 5.4 Backup Unificado de Soberanía Total (Completado: `backup-sovereignty.ts` + exportación/importación unificada Clarity+Sentinel en `/configuracion` con exclusión opcional de Bóveda Oscura)
     - Incluir colección guardada, notas, creadores seguidos y preferencias de
       Sentinel dentro de la exportación/importación JSON de `/configuracion`,
       con checkbox opcional para excluir Bóveda Oscura por privacidad.
@@ -239,23 +239,23 @@ Elevar discreción, control de filtros y experiencia de reproducción privada.
       del dispositivo, sumando auto-bloqueo tras X minutos de inactividad o al
       perder foco la pestaña.
 
-[ X] 6.2 Playlists Privadas, Etiquetas Propias y Lista Negra ("No mostrar")
+[ X] 6.2 Playlists Privadas, Etiquetas Propias y Lista Negra ("No mostrar") (Completado: playlists privadas por carpeta, editor de etiquetas y filtrado por `blockedTerms` en `vaultParsers.ts`, `vaultServer.ts` y `recommendationEngine.ts`)
     - Organizar videos guardados en colecciones privadas personalizadas y añadir
       lista negra de términos/etiquetas/creadores filtrada directamente dentro
       de `vaultParsers.ts` y `recommendationEngine.ts`.
 
-[ X] 6.3 Historial Efímero de Sesión (Solo RAM)
+[ X] 6.3 Historial Efímero de Sesión (Solo RAM) (Completado: franja "Vistos en esta sesión (Solo RAM)" destruida al instante en Pánico, bloqueo o desmontaje, cero persistencia)
     - Mostrar sección "Vistos en esta sesión" almacenada exclusivamente en
       memoria del navegador (sin Firestore ni `localStorage`), destruida al
       instante al activar Pánico (`Esc`/`P`) o bloquear la Bóveda.
 
-[X] 6.4 Indicador Anticipado de Reproductor y Control de Proveedores
+[X] 6.4 Indicador Anticipado de Reproductor y Control de Proveedores (Completado: badge `In-App` vs `Portal oficial`, toggles por proveedor y priorización por gustos del usuario)
     - Badge discreto en cada tarjeta indicando si reproduce in-app o si abre en
       portal oficial (como xHamster tras el cambio en `/embed/`).
     - Interruptor en preferencias para habilitar o deshabilitar proveedores
       individuales (XVideos, xHamster, RedTube, YouJizz, Pornhub) por defecto.
 
-[X] Aca tambien podrias aplicar algo que dijiste arriba que aperezcan segun los gustos del usuario tambien
+[X] Aca tambien podrias aplicar algo que dijiste arriba que aperezcan segun los gustos del usuario tambien (Completado: afinidad `Para Ti` + tags preferidos de Bóveda ordenan resultados y excluyen términos de lista negra)
 
 ================================================================================
 FASE 7: CALIDAD, SEGURIDAD EN PRODUCCIÓN Y ESCALABILIDAD SAAS
@@ -307,6 +307,13 @@ Ola 4 - Escala, Automatización y Producción (continuo) [COMPLETADA]:
   * 1.5 Refactorización de monolitos + 0 warnings ESLint (Hecho)
   * 3.2 Open Banking real (PDF/comprobantes/exchanges) + 3.3 Bot v2 (Hecho)
   * 7.1 E2E + test de `firestore.rules`, 7.2 Observabilidad/CSP, 7.3 PWA móvil (Hecho)
+
+Ola 5 - Cierre Completo Fases 1-7 [COMPLETADA]:
+  * 2.5 Dictado rápido por voz (`Web Speech API` -> Gemini) + Reporte Anual Contable/Patrimonial PDF y Excel multi-hoja (Hecho)
+  * 3.4 Gobernanza IA: caché por fingerprint, alerta preventiva 402/cuota y enrutamiento `lite` vs `standard` (Hecho)
+  * 4.4 Feeds RSS propios validados anti-SSRF + multi-etiquetas, full-text search y estado Pendiente/Leído en Colección Guardada (Hecho)
+  * 5.4 Backup Unificado de Soberanía Total (exportación + importación JSON con opción de excluir Bóveda Oscura) (Hecho)
+  * 6.2 Playlists Privadas y Lista Negra ("No mostrar"), 6.3 Historial Efímero Solo RAM, 6.4 Badge Reproductor, Toggles de Proveedores y Gustos en Bóveda (Hecho)
 
 ================================================================================
                                 FIN DEL PLAN

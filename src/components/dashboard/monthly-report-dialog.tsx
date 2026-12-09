@@ -1,12 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Dialog,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -14,18 +11,19 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { useUser } from '@/firebase';
 import {
-  FileText,
-  Printer,
-  Sparkles,
-  Download,
-  Loader2,
-  TrendingUp,
-  CheckCircle2,
-  Calendar,
-  ShieldCheck,
+  AlertTriangle,
   Award,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Printer,
+  RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import { generateMonthlyExecutiveReport, MonthlyReportOutput } from '@/ai/flows/monthly-report';
+import { computeAiCacheFingerprint } from '@/lib/ai-governance';
+
+const REPORT_CACHE_STORAGE_KEY = 'clarity_monthly_report_cache_v1';
 
 const formatCurrency = (amount: number) => {
   return new Intl.NumberFormat('es-AR', {
@@ -44,6 +42,39 @@ interface MonthlyReportDialogProps {
   wantsAmount?: number;
 }
 
+function readLocalReportCache(fingerprint: string): MonthlyReportOutput | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(REPORT_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, { report: MonthlyReportOutput; savedAt: number }>;
+    const entry = parsed[fingerprint];
+    if (!entry) return null;
+    if (Date.now() - entry.savedAt > 24 * 60 * 60 * 1000) return null;
+    return { ...entry.report, cached: true };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalReportCache(fingerprint: string, report: MonthlyReportOutput): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(REPORT_CACHE_STORAGE_KEY);
+    const parsed = raw
+      ? (JSON.parse(raw) as Record<string, { report: MonthlyReportOutput; savedAt: number }>)
+      : {};
+    const keys = Object.keys(parsed);
+    if (keys.length >= 12) {
+      delete parsed[keys[0]];
+    }
+    parsed[fingerprint] = { report, savedAt: Date.now() };
+    window.localStorage.setItem(REPORT_CACHE_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // ignore storage limits
+  }
+}
+
 export function MonthlyReportDialog({
   totalIngresos,
   totalGastos,
@@ -56,32 +87,64 @@ export function MonthlyReportDialog({
   const [isOpen, setIsOpen] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [aiReport, setAiReport] = useState<MonthlyReportOutput | null>(null);
+  const [lastFingerprint, setLastFingerprint] = useState<string>('');
 
   const savingsAmount = Math.max(0, totalIngresos - totalGastos);
   const savingsRate = totalIngresos > 0 ? (savingsAmount / totalIngresos) * 100 : 0;
 
-  const handleOpenReport = async () => {
-    setIsOpen(true);
-    if (!aiReport) {
-      setIsGenerating(true);
-      try {
-        const report = await generateMonthlyExecutiveReport({
-          monthName: periodoLabel,
-          totalIngresos,
-          totalGastos,
-          savingsAmount,
-          savingsRate,
-          needsAmount,
-          wantsAmount,
-          topCategories: topCategories.slice(0, 5),
-        });
-        setAiReport(report);
-      } catch (err) {
-        console.error('Error al generar informe:', err);
-      } finally {
-        setIsGenerating(false);
+  const metricInput = useMemo(
+    () => ({
+      monthName: periodoLabel,
+      totalIngresos,
+      totalGastos,
+      savingsAmount,
+      savingsRate,
+      needsAmount,
+      wantsAmount,
+      topCategories: topCategories.slice(0, 5),
+    }),
+    [periodoLabel, totalIngresos, totalGastos, savingsAmount, savingsRate, needsAmount, wantsAmount, topCategories]
+  );
+
+  const currentFingerprint = useMemo(
+    () => computeAiCacheFingerprint('monthly-report', metricInput),
+    [metricInput]
+  );
+
+  const fetchReport = async (forceRefresh = false) => {
+    if (!forceRefresh) {
+      if (aiReport && lastFingerprint === currentFingerprint) {
+        return;
+      }
+      const localCached = readLocalReportCache(currentFingerprint);
+      if (localCached) {
+        setAiReport(localCached);
+        setLastFingerprint(currentFingerprint);
+        return;
       }
     }
+
+    setIsGenerating(true);
+    try {
+      const report = await generateMonthlyExecutiveReport({
+        ...metricInput,
+        forceRefresh,
+      });
+      setAiReport(report);
+      setLastFingerprint(currentFingerprint);
+      if (!report.quotaWarning) {
+        writeLocalReportCache(currentFingerprint, report);
+      }
+    } catch (err) {
+      console.error('Error al generar informe:', err);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleOpenReport = async () => {
+    setIsOpen(true);
+    await fetchReport(false);
   };
 
   const handlePrint = () => {
@@ -124,6 +187,16 @@ export function MonthlyReportDialog({
               </div>
             </div>
 
+            {aiReport?.quotaWarning && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300 print:hidden">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+                <div>
+                  <p className="font-semibold">Alerta preventiva de cuota IA</p>
+                  <p className="opacity-90 mt-0.5">{aiReport.quotaWarning}</p>
+                </div>
+              </div>
+            )}
+
             {/* Cuadrícula de KPIs Clave */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3 rounded-lg border bg-muted/20 space-y-1">
@@ -165,11 +238,31 @@ export function MonthlyReportDialog({
 
             {/* Diagnóstico Ejecutivo Redactado por IA */}
             <div className="p-4 rounded-xl border bg-primary/5 space-y-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-primary" />
-                <h4 className="text-xs uppercase font-bold tracking-wider text-primary">
-                  Diagnóstico Ejecutivo Inteligente
-                </h4>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  <h4 className="text-xs uppercase font-bold tracking-wider text-primary">
+                    Diagnóstico Ejecutivo Inteligente
+                  </h4>
+                </div>
+                <div className="flex items-center gap-2 print:hidden">
+                  {aiReport?.cached && (
+                    <Badge variant="secondary" className="text-[10px]">
+                      Caché sin movimientos nuevos ($0 costo)
+                    </Badge>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isGenerating}
+                    onClick={() => void fetchReport(true)}
+                    className="h-6 px-2 text-[11px] gap-1"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${isGenerating ? 'animate-spin' : ''}`} />
+                    Regenerar
+                  </Button>
+                </div>
               </div>
 
               {isGenerating ? (
@@ -268,4 +361,3 @@ export function MonthlyReportDialog({
     </>
   );
 }
-

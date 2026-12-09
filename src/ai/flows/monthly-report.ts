@@ -1,6 +1,12 @@
 'use server';
 
 import { resilientGenerate } from '@/ai/resilient-generate';
+import {
+  classifyAiError,
+  computeAiCacheFingerprint,
+  getCachedAiResult,
+  setCachedAiResult,
+} from '@/lib/ai-governance';
 import { z } from 'genkit';
 
 const MonthlyReportInputSchema = z.object({
@@ -12,6 +18,7 @@ const MonthlyReportInputSchema = z.object({
   needsAmount: z.number(),
   wantsAmount: z.number(),
   topCategories: z.array(z.object({ name: z.string(), amount: z.number() })),
+  forceRefresh: z.boolean().optional(),
 });
 
 export type MonthlyReportInput = z.infer<typeof MonthlyReportInputSchema>;
@@ -22,9 +29,25 @@ const MonthlyReportOutputSchema = z.object({
   criticalRecommendation: z.string().describe('La recomendación más importante para el próximo mes.'),
 });
 
-export type MonthlyReportOutput = z.infer<typeof MonthlyReportOutputSchema>;
+export type MonthlyReportOutput = z.infer<typeof MonthlyReportOutputSchema> & {
+  cached?: boolean;
+  quotaWarning?: string;
+  fingerprint?: string;
+};
 
-export async function generateMonthlyExecutiveReport(input: MonthlyReportInput): Promise<MonthlyReportOutput> {
+export async function generateMonthlyExecutiveReport(
+  input: MonthlyReportInput
+): Promise<MonthlyReportOutput> {
+  const { forceRefresh, ...metricPayload } = input;
+  const fingerprint = computeAiCacheFingerprint('monthly-report', metricPayload);
+
+  if (!forceRefresh) {
+    const cached = getCachedAiResult<MonthlyReportOutput>(fingerprint);
+    if (cached) {
+      return { ...cached, cached: true, fingerprint };
+    }
+  }
+
   try {
     const prompt = `
 Eres el Director Financiero Personal de Clarity. 
@@ -45,26 +68,43 @@ DIRECTRICES:
 `;
 
     const res = await resilientGenerate({
+      tier: 'standard',
       system: prompt,
       messages: [{ role: 'user', content: [{ text: 'Genera el informe ejecutivo en español.' }] }],
       output: { schema: MonthlyReportOutputSchema },
     });
 
     if (res.output) {
-      return res.output;
+      const result: MonthlyReportOutput = {
+        ...res.output,
+        cached: false,
+        fingerprint,
+      };
+      setCachedAiResult(fingerprint, result, 6 * 60 * 60 * 1000);
+      return result;
     }
 
     return {
-      executiveSummary: 'Tu balance financiero del mes demuestra consistencia en el control de gastos. Mantener el registro activo es el primer paso hacia la libertad financiera.',
+      executiveSummary:
+        'Tu balance financiero del mes demuestra consistencia en el control de gastos. Mantener el registro activo es el primer paso hacia la libertad financiera.',
       keyWins: ['Control de gastos operativos', 'Seguimiento sistemático en Clarity'],
-      criticalRecommendation: 'Monitorea tus gastos discrecionales para maximizar tu capacidad de ahorro en el próximo ciclo.',
+      criticalRecommendation:
+        'Monitorea tus gastos discrecionales para maximizar tu capacidad de ahorro en el próximo ciclo.',
+      cached: false,
+      fingerprint,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Error al generar informe ejecutivo con IA:', err);
+    const classified = classifyAiError(err);
     return {
-      executiveSummary: 'Durante este período mantuviste tus registros financieros al día. Cumplir con la regla 50/30/20 y sostener un fondo de emergencia continúan siendo tus prioridades clave.',
+      executiveSummary:
+        'Durante este período mantuviste tus registros financieros al día. Cumplir con la regla 50/30/20 y sostener un fondo de emergencia continúan siendo tus prioridades clave.',
       keyWins: ['Registro ordenado de transacciones', 'Mayor claridad patrimonial'],
-      criticalRecommendation: 'Continúa destinando al menos el 20% de tus ingresos netos a tus metas de ahorro.',
+      criticalRecommendation:
+        'Continúa destinando al menos el 20% de tus ingresos netos a tus metas de ahorro.',
+      cached: false,
+      fingerprint,
+      quotaWarning: classified.isQuotaWarning ? classified.userMessage : undefined,
     };
   }
 }

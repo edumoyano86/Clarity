@@ -4,6 +4,7 @@ import {
   ALLOWED_SENTINEL_DOMAINS,
   isAllowedSentinelHostname,
   isPrivateOrReservedIp as isPrivateOrReservedIpCore,
+  validateCustomRssUrl,
   validateSentinelProxyUrl,
   type ProxyUrlValidation,
 } from './securityCore';
@@ -11,6 +12,7 @@ import {
 export {
   ALLOWED_SENTINEL_DOMAINS,
   isAllowedSentinelHostname,
+  validateCustomRssUrl,
   validateSentinelProxyUrl,
   type ProxyUrlValidation,
 };
@@ -118,17 +120,13 @@ function combineAbortSignals(
   };
 }
 
-/**
- * Fetches an external Sentinel URL safely from the server with allowlist validation,
- * DNS SSRF check, manual redirect verification, timeout, and size limits.
- */
-export async function safeExternalFetch(
+async function fetchWithValidatedRedirects(
   rawUrl: string,
+  validator: (url: string) => ProxyUrlValidation,
   options?: {
     timeoutMs?: number;
     signal?: AbortSignal;
     extraHeaders?: Record<string, string>;
-    allowlist?: readonly string[];
     maxBytes?: number;
   }
 ): Promise<SafeFetchResult> {
@@ -139,7 +137,7 @@ export async function safeExternalFetch(
 
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const check = validateSentinelProxyUrl(currentUrl, { allowlist: options?.allowlist });
+      const check = validator(currentUrl);
       if (!check.ok) {
         throw new Error(check.reason);
       }
@@ -182,4 +180,51 @@ export async function safeExternalFetch(
   } finally {
     cleanup();
   }
+}
+
+/**
+ * Fetches an external Sentinel URL safely from the server with allowlist validation,
+ * DNS SSRF check, manual redirect verification, timeout, and size limits.
+ */
+export async function safeExternalFetch(
+  rawUrl: string,
+  options?: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    extraHeaders?: Record<string, string>;
+    allowlist?: readonly string[];
+    maxBytes?: number;
+  }
+): Promise<SafeFetchResult> {
+  return fetchWithValidatedRedirects(
+    rawUrl,
+    (u) => validateSentinelProxyUrl(u, { allowlist: options?.allowlist }),
+    options
+  );
+}
+
+/**
+ * Fetches a user-defined custom RSS/Atom feed URL with full SSRF protection
+ * (public hostname check, DNS public resolution check, redirect validation, 2MB cap).
+ */
+export async function safeCustomRssFetch(
+  rawUrl: string,
+  options?: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    maxBytes?: number;
+  }
+): Promise<SafeFetchResult> {
+  return fetchWithValidatedRedirects(
+    rawUrl,
+    (u) => validateCustomRssUrl(u),
+    {
+      timeoutMs: options?.timeoutMs ?? 10000,
+      signal: options?.signal,
+      maxBytes: options?.maxBytes ?? 2 * 1024 * 1024,
+      extraHeaders: {
+        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+      },
+    }
+  );
 }

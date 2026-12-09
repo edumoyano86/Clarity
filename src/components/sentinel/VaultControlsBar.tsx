@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type {
   VaultApiMeta,
+  VaultConcreteProvider,
   VaultDurationFilter,
   VaultOrientation,
   VaultProviderId,
@@ -72,6 +73,7 @@ const DURATIONS: Array<{ id: VaultDurationFilter; label: string }> = [
 export interface VaultControlsBarProps {
   vaultProvider: VaultProviderId | string;
   onProviderChange: (p: VaultProviderId) => void;
+  enabledProviders?: VaultConcreteProvider[];
   vaultOrientation: VaultOrientation;
   onOrientationChange: (o: VaultOrientation) => void;
   vaultDuration: VaultDurationFilter;
@@ -92,6 +94,7 @@ export interface VaultControlsBarProps {
 export function VaultControlsBar({
   vaultProvider,
   onProviderChange,
+  enabledProviders,
   vaultOrientation,
   onOrientationChange,
   vaultDuration,
@@ -117,7 +120,13 @@ export function VaultControlsBar({
             Plataforma de video gratis:
           </span>
           <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-zinc-950/60 border border-white/5">
-            {PROVIDERS.map((p) => (
+            {PROVIDERS.filter(
+              (p) =>
+                p.id === 'all' ||
+                !enabledProviders ||
+                enabledProviders.length === 0 ||
+                enabledProviders.includes(p.id)
+            ).map((p) => (
               <button
                 key={p.id}
                 type="button"

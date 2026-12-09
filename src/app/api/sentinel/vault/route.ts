@@ -4,6 +4,7 @@ import { getOrSetServerCache } from '@/lib/sentinel/serverCache';
 import { fetchVaultCatalogServer } from '@/lib/sentinel/vaultServer';
 import type {
   VaultApiResponse,
+  VaultConcreteProvider,
   VaultDurationFilter,
   VaultOrientation,
   VaultProviderId,
@@ -55,11 +56,21 @@ export async function GET(request: NextRequest) {
     .map((t) => t.trim().slice(0, 40))
     .filter(Boolean)
     .slice(0, 2);
+  const enabledProviders = (sp.get('enabledProviders') || '')
+    .split(',')
+    .map((p) => p.trim().toLowerCase() as VaultConcreteProvider)
+    .filter((p) => VALID_PROVIDERS.has(p) && p !== ('all' as unknown));
+  const blockedTerms = (sp.get('blocked') || '')
+    .split(',')
+    .map((t) => t.trim().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, 40);
   const page = Math.min(15, Math.max(1, parseInt(sp.get('page') || '1', 10) || 1));
   const forceRefresh = sp.get('refresh') === '1';
 
   const affinityKey = affinityTerms.map((t) => t.toLowerCase()).join('|');
-  const cacheKey = `vault:v3:${provider}:${orientation}:${topic.toLowerCase()}:${search.toLowerCase()}:${affinityKey}:${duration}:p${page}`;
+  const enabledKey = enabledProviders.length > 0 ? [...enabledProviders].sort().join(',') : 'all';
+  const cacheKey = `vault:v4:${provider}:${enabledKey}:${orientation}:${topic.toLowerCase()}:${search.toLowerCase()}:${affinityKey}:${duration}:p${page}`;
 
   try {
     const cachedResult = await getOrSetServerCache(
@@ -67,7 +78,16 @@ export async function GET(request: NextRequest) {
       120_000,
       () =>
         fetchVaultCatalogServer(
-          { provider, orientation, topic, search, affinityTerms, duration, page },
+          {
+            provider,
+            enabledProviders: enabledProviders.length > 0 ? enabledProviders : undefined,
+            orientation,
+            topic,
+            search,
+            affinityTerms,
+            duration,
+            page,
+          },
           request.signal
         ),
       {
@@ -77,8 +97,16 @@ export async function GET(request: NextRequest) {
       }
     );
 
+    const visibleItems =
+      blockedTerms.length > 0
+        ? (await import('@/lib/sentinel/vaultParsers')).filterVaultItemsByBlacklist(
+            cachedResult.value.items,
+            blockedTerms
+          )
+        : cachedResult.value.items;
+
     const payload: VaultApiResponse = {
-      items: cachedResult.value.items,
+      items: visibleItems,
       meta: {
         page,
         hasMore: cachedResult.value.hasMore,

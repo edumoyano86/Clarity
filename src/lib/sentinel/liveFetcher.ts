@@ -7,6 +7,7 @@ import type {
   FeedItem,
   VaultApiMeta,
   VaultApiResponse,
+  VaultConcreteProvider,
   VaultDurationFilter,
   VaultOrientation,
   VaultProviderId,
@@ -36,6 +37,8 @@ export interface LiveFeedRequestOptions {
   minDiscount?: number;
   provider?: VaultProviderId | string;
   vaultProvider?: VaultProviderId | string;
+  enabledProviders?: VaultConcreteProvider[];
+  blockedTerms?: string[];
   orientation?: VaultOrientation | string;
   duration?: VaultDurationFilter;
   vaultDuration?: VaultDurationFilter;
@@ -116,6 +119,14 @@ export async function fetchVaultFeedWithMeta(
 
   if (options.affinityTerms && options.affinityTerms.length > 0) {
     params.set('affinity', options.affinityTerms.slice(0, 2).join(','));
+  }
+
+  if (options.enabledProviders && options.enabledProviders.length > 0) {
+    params.set('enabledProviders', options.enabledProviders.join(','));
+  }
+
+  if (options.blockedTerms && options.blockedTerms.length > 0) {
+    params.set('blocked', options.blockedTerms.slice(0, 30).join(','));
   }
 
   if (options.forceRefresh) params.set('refresh', '1');

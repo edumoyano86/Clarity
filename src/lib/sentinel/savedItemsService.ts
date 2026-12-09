@@ -12,13 +12,16 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import type {
+  CustomRssFeed,
   FeedItem,
   FollowedCreator,
   ImplicitReadSignal,
   SpeedDialItem,
   TastePreferences,
+  VaultConcreteProvider,
   VaultPreferences,
 } from './types';
+import { validateCustomRssUrl } from './securityCore';
 import { DEFAULT_TASTE_PREFERENCES } from './recommendationEngine';
 import {
   DEFAULT_VAULT_SECURITY,
@@ -31,11 +34,21 @@ export interface SentinelStorageContext {
   firestore?: Firestore | null;
 }
 
+export const ALL_VAULT_PROVIDERS: VaultConcreteProvider[] = [
+  'xvideos',
+  'xhamster',
+  'redtube',
+  'youjizz',
+  'pornhub',
+];
+
 export const DEFAULT_VAULT_PREFERENCES: VaultPreferences = {
   provider: 'all',
   orientation: 'Todo',
   tags: [],
   defaultDuration: 'all',
+  blockedTerms: [],
+  enabledProviders: ALL_VAULT_PROVIDERS,
 };
 
 export const DEFAULT_SPEED_DIALS: SpeedDialItem[] = [
@@ -159,6 +172,7 @@ export async function saveItemToStorage(
       : undefined,
     notes: item.notes || '',
     folder: item.folder?.trim() || 'General',
+    readStatus: item.readStatus === 'read' ? 'read' : 'unread',
     source_name: item.source_name || '',
     embed_url: item.embed_url,
     badge: item.badge ?? null,
@@ -194,16 +208,38 @@ export async function saveItemToStorage(
 
 export async function updateSavedItemMetadata(
   urlOrId: string,
-  patch: { notes?: string; folder?: string },
+  patch: {
+    notes?: string;
+    folder?: string;
+    tags?: string[];
+    readStatus?: 'unread' | 'read';
+  },
   ctx: SentinelStorageContext = {}
 ): Promise<FeedItem[]> {
   const key = scopedKey('sentinel_saved_items', ctx.uid);
   const currentLocal = readLocalJson<FeedItem[]>(key) || [];
   let matchedUrl = urlOrId;
 
-  const cleanPatch: { notes?: string; folder?: string } = {};
+  const cleanPatch: {
+    notes?: string;
+    folder?: string;
+    tags?: string[];
+    readStatus?: 'unread' | 'read';
+  } = {};
   if (patch.notes !== undefined) cleanPatch.notes = patch.notes;
   if (patch.folder !== undefined) cleanPatch.folder = patch.folder.trim() || 'General';
+  if (Array.isArray(patch.tags)) {
+    cleanPatch.tags = Array.from(
+      new Set(
+        patch.tags
+          .map((t) => String(t).trim().replace(/^#+/, '').slice(0, 32))
+          .filter(Boolean)
+      )
+    ).slice(0, 20);
+  }
+  if (patch.readStatus === 'read' || patch.readStatus === 'unread') {
+    cleanPatch.readStatus = patch.readStatus;
+  }
 
   const updated = currentLocal.map((item) => {
     if (item.id === urlOrId || item.url === urlOrId || item.url_origen === urlOrId) {
@@ -299,6 +335,7 @@ export interface SentinelUserSettings {
   followedCreators: FollowedCreator[];
   vaultSecurity: VaultSecurityConfig;
   tastePreferences: TastePreferences;
+  customFeeds: CustomRssFeed[];
 }
 
 export function sanitizeVaultPreferences(
@@ -315,13 +352,67 @@ export function sanitizeVaultPreferences(
           rawProvider === 'pornhub'
         ? rawProvider
         : 'all';
+
+  const blockedTerms = Array.isArray(prefs?.blockedTerms)
+    ? Array.from(
+        new Set(
+          prefs.blockedTerms
+            .map((t) => String(t).trim().toLowerCase().slice(0, 40))
+            .filter(Boolean)
+        )
+      ).slice(0, 40)
+    : [];
+
+  const validProvidersSet = new Set<VaultConcreteProvider>(ALL_VAULT_PROVIDERS);
+  const rawEnabled = Array.isArray(prefs?.enabledProviders)
+    ? prefs.enabledProviders.filter((p): p is VaultConcreteProvider => validProvidersSet.has(p))
+    : [];
+  const enabledProviders: VaultConcreteProvider[] =
+    rawEnabled.length > 0 ? Array.from(new Set(rawEnabled)) : [...ALL_VAULT_PROVIDERS];
+
   return {
     provider,
     orientation: prefs?.orientation || 'Todo',
     tags: Array.isArray(prefs?.tags) ? prefs.tags : [],
     defaultDuration: prefs?.defaultDuration || 'all',
+    blockedTerms,
+    enabledProviders,
     updated_at: prefs?.updated_at,
   };
+}
+
+function sanitizeCustomFeeds(feeds?: unknown): CustomRssFeed[] {
+  if (!Array.isArray(feeds)) return [];
+  const clean: CustomRssFeed[] = [];
+  const seen = new Set<string>();
+  for (const raw of feeds) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Partial<CustomRssFeed>;
+    const rawUrl = typeof item.url === 'string' ? item.url.trim() : '';
+    const check = validateCustomRssUrl(rawUrl);
+    if (!check.ok) continue;
+    const normalizedUrl = check.url.toString();
+    if (seen.has(normalizedUrl)) continue;
+    seen.add(normalizedUrl);
+    clean.push({
+      id: typeof item.id === 'string' && item.id ? item.id : hashUrlToDocId(normalizedUrl),
+      name:
+        typeof item.name === 'string' && item.name.trim()
+          ? item.name.trim().slice(0, 60)
+          : check.url.hostname,
+      url: normalizedUrl,
+      category:
+        typeof item.category === 'string' && item.category.trim()
+          ? item.category.trim().slice(0, 40)
+          : 'Noticias',
+      createdAt:
+        typeof item.createdAt === 'string' && item.createdAt
+          ? item.createdAt
+          : new Date().toISOString(),
+    });
+    if (clean.length >= 25) break;
+  }
+  return clean;
 }
 
 export async function loadSentinelUserSettings(
@@ -332,6 +423,7 @@ export async function loadSentinelUserSettings(
   const followKey = scopedKey('sentinel_followed_creators', ctx.uid);
   const secKey = scopedKey('sentinel_vault_security', ctx.uid);
   const tasteKey = scopedKey('sentinel_taste_prefs', ctx.uid);
+  const customFeedsKey = scopedKey('sentinel_custom_feeds', ctx.uid);
 
   const localPrefs = sanitizeVaultPreferences(
     readLocalJson<VaultPreferences>(prefKey) ??
@@ -355,6 +447,7 @@ export async function loadSentinelUserSettings(
     ...DEFAULT_TASTE_PREFERENCES,
     ...(readLocalJson<TastePreferences>(tasteKey) || {}),
   };
+  const localCustomFeeds = sanitizeCustomFeeds(readLocalJson<CustomRssFeed[]>(customFeedsKey));
 
   if (!ctx.firestore || !ctx.uid) {
     return {
@@ -363,6 +456,7 @@ export async function loadSentinelUserSettings(
       followedCreators: localFollows,
       vaultSecurity: localSecurity,
       tastePreferences: localTaste,
+      customFeeds: localCustomFeeds,
     };
   }
 
@@ -381,6 +475,7 @@ export async function loadSentinelUserSettings(
       ? (settingsSnap.data() as {
           vaultSecurity?: Partial<VaultSecurityConfig>;
           tastePreferences?: Partial<TastePreferences>;
+          customFeeds?: CustomRssFeed[];
         })
       : {};
 
@@ -402,14 +497,26 @@ export async function loadSentinelUserSettings(
         : localTaste.mutedTopics,
       updated_at: settingsData.tastePreferences?.updated_at,
     };
+    const customFeeds =
+      Array.isArray(settingsData.customFeeds)
+        ? sanitizeCustomFeeds(settingsData.customFeeds)
+        : localCustomFeeds;
 
     writeLocalJson(prefKey, vaultPreferences);
     writeLocalJson(dialKey, speedDials);
     writeLocalJson(followKey, followedCreators);
     writeLocalJson(secKey, vaultSecurity);
     writeLocalJson(tasteKey, tastePreferences);
+    writeLocalJson(customFeedsKey, customFeeds);
 
-    return { vaultPreferences, speedDials, followedCreators, vaultSecurity, tastePreferences };
+    return {
+      vaultPreferences,
+      speedDials,
+      followedCreators,
+      vaultSecurity,
+      tastePreferences,
+      customFeeds,
+    };
   } catch (err) {
     console.warn('Error leyendo preferencias de Sentinel en Firestore:', err);
   }
@@ -420,7 +527,31 @@ export async function loadSentinelUserSettings(
     followedCreators: localFollows,
     vaultSecurity: localSecurity,
     tastePreferences: localTaste,
+    customFeeds: localCustomFeeds,
   };
+}
+
+export async function saveCustomFeeds(
+  feeds: CustomRssFeed[],
+  ctx: SentinelStorageContext = {}
+): Promise<CustomRssFeed[]> {
+  const sanitized = sanitizeCustomFeeds(feeds);
+  writeLocalJson(scopedKey('sentinel_custom_feeds', ctx.uid), sanitized);
+  if (ctx.firestore && ctx.uid) {
+    try {
+      await setDoc(
+        doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'settings'),
+        {
+          customFeeds: sanitized,
+          updated_at: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Error guardando feeds RSS personalizados en Firestore:', err);
+    }
+  }
+  return sanitized;
 }
 
 export async function saveVaultSecurityConfig(

@@ -2,11 +2,13 @@ import { safeExternalFetch } from './security';
 import type {
   FeedItem,
   ProviderHealth,
+  VaultConcreteProvider,
   VaultDurationFilter,
   VaultOrientation,
   VaultProviderId,
 } from './types';
 import {
+  filterVaultItemsByBlacklist,
   isCleanOrientationMatch,
   type NormalizedVaultQuery,
   normalizeVaultQuery,
@@ -357,6 +359,8 @@ async function fetchPornhubItems(ctx: VaultParseContext, signal?: AbortSignal): 
 
 export interface VaultCatalogQuery {
   provider?: VaultProviderId | string;
+  enabledProviders?: VaultConcreteProvider[];
+  blockedTerms?: string[];
   orientation?: VaultOrientation | string;
   topic?: string;
   search?: string;
@@ -405,9 +409,16 @@ export async function fetchVaultCatalogServer(
     { id: 'pornhub', label: 'Pornhub', fn: fetchPornhubItems },
   ];
 
-  const selected = definitions.filter(
-    (d) => targetProvider === 'all' || targetProvider === d.id
-  );
+  const enabledSet =
+    Array.isArray(input.enabledProviders) && input.enabledProviders.length > 0
+      ? new Set<VaultConcreteProvider>(input.enabledProviders)
+      : null;
+
+  const selected = definitions.filter((d) => {
+    if (targetProvider !== 'all') return targetProvider === d.id;
+    return !enabledSet || enabledSet.has(d.id);
+  });
+  const effectiveSelected = selected.length > 0 ? selected : definitions;
 
   const cleanAffinityTerms = Array.from(
     new Set(
@@ -435,28 +446,32 @@ export async function fetchVaultCatalogServer(
 
   const affinityPromise = shouldBlendAffinity
     ? Promise.all([
-        fetchYouJizzItems(
-          {
-            ...ctx,
-            query: cleanAffinityTerms[0],
-            maxItems: 10,
-          },
-          signal
-        ).catch(() => [] as FeedItem[]),
-        (ctx.isGay ? fetchPornhubItems : fetchRedTubeItems)(
-          {
-            ...ctx,
-            query: cleanAffinityTerms[cleanAffinityTerms.length > 1 ? 1 : 0],
-            maxItems: 10,
-          },
-          signal
-        ).catch(() => [] as FeedItem[]),
+        !enabledSet || enabledSet.has('youjizz')
+          ? fetchYouJizzItems(
+              {
+                ...ctx,
+                query: cleanAffinityTerms[0],
+                maxItems: 10,
+              },
+              signal
+            ).catch(() => [] as FeedItem[])
+          : Promise.resolve([] as FeedItem[]),
+        !enabledSet || enabledSet.has(ctx.isGay ? 'pornhub' : 'redtube')
+          ? (ctx.isGay ? fetchPornhubItems : fetchRedTubeItems)(
+              {
+                ...ctx,
+                query: cleanAffinityTerms[cleanAffinityTerms.length > 1 ? 1 : 0],
+                maxItems: 10,
+              },
+              signal
+            ).catch(() => [] as FeedItem[])
+          : Promise.resolve([] as FeedItem[]),
       ])
     : Promise.resolve([[], []] as [FeedItem[], FeedItem[]]);
 
   const [measured, affinityResults] = await Promise.all([
     Promise.all(
-      selected.map(async (def) => {
+      effectiveSelected.map(async (def) => {
         const started = Date.now();
         try {
           const items = await def.fn(ctx, signal);
@@ -533,10 +548,12 @@ export async function fetchVaultCatalogServer(
     items = merged;
   }
 
+  const finalItems = filterVaultItemsByBlacklist(items, input.blockedTerms || []);
+
   return {
-    items,
+    items: finalItems,
     health,
     totalProvidersOk,
-    hasMore: items.length >= 4 && page < 15,
+    hasMore: finalItems.length >= 4 && page < 15,
   };
 }

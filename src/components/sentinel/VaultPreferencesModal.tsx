@@ -14,8 +14,13 @@ import {
   Clock,
 } from 'lucide-react';
 import { useFirestore, useUser } from '@/firebase';
-import { saveVaultPreferences, saveVaultSecurityConfig } from '@/lib/sentinel/savedItemsService';
-import type { VaultOrientation, VaultPreferences, VaultProviderId } from '@/lib/sentinel/types';
+import { ALL_VAULT_PROVIDERS, saveVaultPreferences, saveVaultSecurityConfig } from '@/lib/sentinel/savedItemsService';
+import type {
+  VaultConcreteProvider,
+  VaultOrientation,
+  VaultPreferences,
+  VaultProviderId,
+} from '@/lib/sentinel/types';
 import {
   createVaultPinCredentials,
   DEFAULT_VAULT_SECURITY,
@@ -89,6 +94,13 @@ export function VaultPreferencesModal({
   const [orientation, setOrientation] = useState<VaultOrientation>(currentPreferences?.orientation || 'Todo');
   const [tags, setTags] = useState<string[]>(currentPreferences?.tags || ['Amateur', 'HD 4K']);
   const [tagInput, setTagInput] = useState('');
+  const [blockedTerms, setBlockedTerms] = useState<string[]>(currentPreferences?.blockedTerms || []);
+  const [blockedInput, setBlockedInput] = useState('');
+  const [enabledProviders, setEnabledProviders] = useState<VaultConcreteProvider[]>(
+    currentPreferences?.enabledProviders && currentPreferences.enabledProviders.length > 0
+      ? currentPreferences.enabledProviders
+      : ALL_VAULT_PROVIDERS
+  );
   const [isSaving, setIsSaving] = useState(false);
 
   const [secConfig, setSecConfig] = useState<VaultSecurityConfig>(() =>
@@ -103,6 +115,12 @@ export function VaultPreferencesModal({
       setProvider(normalizeProviderId(currentPreferences.provider));
       setOrientation(currentPreferences.orientation || 'Todo');
       setTags(currentPreferences.tags || ['Amateur', 'HD 4K']);
+      setBlockedTerms(currentPreferences.blockedTerms || []);
+      setEnabledProviders(
+        currentPreferences.enabledProviders && currentPreferences.enabledProviders.length > 0
+          ? currentPreferences.enabledProviders
+          : ALL_VAULT_PROVIDERS
+      );
     }
   }, [currentPreferences]);
 
@@ -126,12 +144,36 @@ export function VaultPreferencesModal({
     setTags(tags.filter((t) => t !== tagToRemove));
   }
 
+  function handleAddBlockedTerm() {
+    const val = blockedInput.trim().toLowerCase();
+    if (val && !blockedTerms.includes(val) && blockedTerms.length < 40) {
+      setBlockedTerms([...blockedTerms, val]);
+      setBlockedInput('');
+    }
+  }
+
+  function handleRemoveBlockedTerm(term: string) {
+    setBlockedTerms(blockedTerms.filter((t) => t !== term));
+  }
+
+  function handleToggleEnabledProvider(target: VaultConcreteProvider) {
+    setEnabledProviders((prev) => {
+      if (prev.includes(target)) {
+        if (prev.length <= 1) return prev; // mantener al menos 1 activo
+        return prev.filter((p) => p !== target);
+      }
+      return [...prev, target];
+    });
+  }
+
   async function handleSave() {
     setIsSaving(true);
     const prefs: VaultPreferences = {
       provider,
       orientation,
       tags,
+      blockedTerms,
+      enabledProviders: enabledProviders.length > 0 ? enabledProviders : ALL_VAULT_PROVIDERS,
       defaultDuration: currentPreferences?.defaultDuration || 'all',
       updated_at: new Date().toISOString(),
     };
@@ -381,6 +423,80 @@ export function VaultPreferencesModal({
                   +{sug}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* 3B. Proveedores Activos por Defecto y Lista Negra ("No mostrar") */}
+          <div className="pt-3 border-t border-white/5 space-y-3">
+            <label className="text-xs font-mono uppercase tracking-wider text-zinc-400 block">
+              Proveedores Activos por Defecto
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {PROVIDERS.filter((p): p is { id: VaultConcreteProvider; label: string } => p.id !== 'all').map(
+                (p) => {
+                  const isOn = enabledProviders.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleToggleEnabledProvider(p.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                        isOn
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : 'bg-zinc-900/70 text-zinc-500 border-white/5 line-through'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                }
+              )}
+            </div>
+
+            <div className="space-y-2 pt-2">
+              <label className="text-xs font-mono uppercase tracking-wider text-zinc-400 block">
+                Lista Negra (&ldquo;No mostrar&rdquo; términos, etiquetas o creadores)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={blockedInput}
+                  onChange={(e) => setBlockedInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddBlockedTerm();
+                    }
+                  }}
+                  placeholder="Ej: término o creador a ocultar..."
+                  className="flex-1 bg-zinc-900/80 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-rose-500/60"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddBlockedTerm}
+                  className="px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 text-xs font-semibold flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Bloquear
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 min-h-[28px]">
+                {blockedTerms.map((term) => (
+                  <span
+                    key={term}
+                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-zinc-900 text-zinc-300 border border-rose-500/30"
+                  >
+                    🚫 {term}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBlockedTerm(term)}
+                      className="text-zinc-500 hover:text-white"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -39,11 +39,19 @@ import {
   CheckCircle2,
   Lock,
   Unlock,
+  Upload,
 } from 'lucide-react';
 import { seedDefaultCategoriesIfEmpty } from '@/lib/seed-categories';
 import { BankSyncManager } from '@/components/open-banking/bank-sync-manager';
 import { BotSimulator } from '@/components/ai/bot-simulator';
 import { useUserPreferences } from '@/context/user-preferences-context';
+import {
+  CLARITY_BACKUP_COLLECTIONS,
+  buildUnifiedBackupPayload,
+  parseAndSanitizeBackupImport,
+  type ParsedBackupPreview,
+} from '@/lib/backup-sovereignty';
+import type { FeedItem } from '@/lib/sentinel/types';
 
 export default function ConfiguracionPage() {
   const { user, isUserLoading } = useUser();
@@ -57,6 +65,10 @@ export default function ConfiguracionPage() {
   const [dollarType, setDollarType] = useState('blue');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const [excludeVaultInBackup, setExcludeVaultInBackup] = useState(true);
+  const [isImportingBackup, setIsImportingBackup] = useState(false);
+  const [pendingImportPreview, setPendingImportPreview] = useState<ParsedBackupPreview | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement>(null);
   const [isSeeding, setIsSeeding] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
@@ -176,36 +188,43 @@ export default function ConfiguracionPage() {
     setIsExportingBackup(true);
 
     try {
-      const collectionsToBackup = [
-        'transactions',
-        'expenseCategories',
-        'accounts',
-        'investments',
-        'wishlist',
-        'savingsGoals',
-        'recurringTransactions',
-        'notes',
-        'appointments',
-      ];
+      const clarityData: Record<string, Array<Record<string, unknown>>> = {};
 
-      const backupData: Record<string, any[]> = {};
+      await Promise.all(
+        CLARITY_BACKUP_COLLECTIONS.map(async (colName) => {
+          const snap = await getDocs(collection(firestore, 'users', user.uid, colName));
+          clarityData[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        })
+      );
 
-      for (const colName of collectionsToBackup) {
-        const snap = await getDocs(collection(firestore, 'users', user.uid, colName));
-        backupData[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      }
+      const [sentinelSavedSnap, sentinelPrefsSnap, sentinelSettingsSnap] = await Promise.all([
+        getDocs(collection(firestore, 'users', user.uid, 'sentinel_saved')),
+        getDoc(doc(firestore, 'users', user.uid, 'sentinel', 'preferences')),
+        getDoc(doc(firestore, 'users', user.uid, 'sentinel', 'settings')),
+      ]);
 
-      const fullBackupPayload = {
-        app: 'Clarity',
-        version: '2.0',
-        exportDate: new Date().toISOString(),
+      const sentinelSaved = sentinelSavedSnap.docs.map(
+        (d) => ({ id: d.id, ...d.data() }) as FeedItem
+      );
+      const sentinelPreferences = sentinelPrefsSnap.exists()
+        ? (sentinelPrefsSnap.data() as Record<string, unknown>)
+        : null;
+      const sentinelSettings = sentinelSettingsSnap.exists()
+        ? (sentinelSettingsSnap.data() as Record<string, unknown>)
+        : null;
+
+      const fullBackupPayload = buildUnifiedBackupPayload({
         user: {
           uid: user.uid,
           email: user.email,
           displayName: displayName || user.displayName,
         },
-        data: backupData,
-      };
+        clarityData,
+        sentinelSaved,
+        sentinelPreferences,
+        sentinelSettings,
+        excludeVault: excludeVaultInBackup,
+      });
 
       const jsonStr = JSON.stringify(fullBackupPayload, null, 2);
       const blob = new Blob([jsonStr], { type: 'application/json' });
@@ -213,15 +232,17 @@ export default function ConfiguracionPage() {
       const link = document.createElement('a');
       const dateTag = new Date().toISOString().split('T')[0];
       link.href = url;
-      link.download = `clarity_backup_completo_${dateTag}.json`;
+      link.download = `clarity_sentinel_backup_${dateTag}.json`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
       toast({
-        title: 'Copia de seguridad generada',
-        description: 'Se descargó el archivo JSON con toda tu información financiera.',
+        title: 'Backup unificado generado',
+        description: excludeVaultInBackup
+          ? 'Exportado Clarity + Sentinel (Bóveda Oscura excluida por privacidad).'
+          : 'Exportado Clarity + Sentinel completo.',
       });
     } catch (error) {
       console.error('Error al generar copia de seguridad:', error);
@@ -232,6 +253,102 @@ export default function ConfiguracionPage() {
       });
     } finally {
       setIsExportingBackup(false);
+    }
+  };
+
+  const handleBackupFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || !user) return;
+    try {
+      const text = await file.text();
+      const preview = parseAndSanitizeBackupImport(text, {
+        excludeVault: excludeVaultInBackup,
+        uid: user.uid,
+      });
+      setPendingImportPreview(preview);
+    } catch (err: unknown) {
+      toast({
+        title: 'Archivo de respaldo inválido',
+        description: err instanceof Error ? err.message : 'No se pudo leer el backup JSON.',
+        variant: 'destructive',
+      });
+    } finally {
+      if (importFileInputRef.current) importFileInputRef.current.value = '';
+    }
+  };
+
+  const handleConfirmBackupRestore = async () => {
+    if (!firestore || !user || !pendingImportPreview) return;
+    setIsImportingBackup(true);
+    let restoredCount = 0;
+
+    try {
+      for (const colName of CLARITY_BACKUP_COLLECTIONS) {
+        const docsList = pendingImportPreview.clarity[colName] || [];
+        for (const item of docsList) {
+          const docId =
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim()
+              : `imp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+          const payload = { ...item };
+          if (colName !== 'transactions' && colName !== 'accounts') {
+            delete payload.id;
+          } else {
+            payload.id = docId;
+          }
+          await setDoc(doc(firestore, 'users', user.uid, colName, docId), payload, {
+            merge: true,
+          });
+          restoredCount += 1;
+        }
+      }
+
+      for (const savedItem of pendingImportPreview.sentinel.savedItems) {
+        const itemId =
+          typeof savedItem.id === 'string' && savedItem.id.trim()
+            ? savedItem.id.trim()
+            : `saved_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        await setDoc(
+          doc(firestore, 'users', user.uid, 'sentinel_saved', itemId),
+          { ...savedItem, id: itemId },
+          { merge: true }
+        );
+        restoredCount += 1;
+      }
+
+      if (pendingImportPreview.sentinel.preferences) {
+        await setDoc(
+          doc(firestore, 'users', user.uid, 'sentinel', 'preferences'),
+          pendingImportPreview.sentinel.preferences,
+          { merge: true }
+        );
+      }
+
+      if (pendingImportPreview.sentinel.settings) {
+        await setDoc(
+          doc(firestore, 'users', user.uid, 'sentinel', 'settings'),
+          pendingImportPreview.sentinel.settings,
+          { merge: true }
+        );
+      }
+
+      setPendingImportPreview(null);
+      toast({
+        title: 'Backup restaurado con éxito',
+        description: `Se fusionaron ${restoredCount} registros entre Clarity y Sentinel.`,
+      });
+    } catch (err: unknown) {
+      console.error('Error restaurando backup:', err);
+      toast({
+        title: 'Error durante la restauración',
+        description:
+          err instanceof Error
+            ? err.message
+            : 'Algunos documentos no pudieron restaurarse en Firestore.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsImportingBackup(false);
     }
   };
 
@@ -383,29 +500,106 @@ export default function ConfiguracionPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-lg border bg-muted/20">
-              <div>
-                <p className="font-medium text-sm">Respaldo Integral en Formato JSON</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Exporta todas tus transacciones, categorías, presupuestos, inversiones y metas en un único archivo.
-                </p>
+            <div className="space-y-3 p-4 rounded-lg border bg-muted/20">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div>
+                  <p className="font-medium text-sm">
+                    Backup Unificado de Soberanía Total (Clarity + Sentinel)
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Incluye transacciones, billeteras, tarjetas, cuotas, inversiones, colección guardada de Sentinel, creadores seguidos y preferencias.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <Button
+                    variant="outline"
+                    onClick={handleDownloadFullBackup}
+                    disabled={isExportingBackup || isImportingBackup}
+                    className="whitespace-nowrap flex-1 sm:flex-none"
+                  >
+                    {isExportingBackup ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Exportando...
+                      </>
+                    ) : (
+                      <>
+                        <Download className="mr-2 h-4 w-4" /> Exportar JSON
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => importFileInputRef.current?.click()}
+                    disabled={isExportingBackup || isImportingBackup}
+                    className="whitespace-nowrap flex-1 sm:flex-none"
+                  >
+                    <Upload className="mr-2 h-4 w-4" /> Importar / Restaurar JSON
+                  </Button>
+                  <input
+                    ref={importFileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleBackupFileSelected}
+                    className="hidden"
+                  />
+                </div>
               </div>
-              <Button
-                variant="outline"
-                onClick={handleDownloadFullBackup}
-                disabled={isExportingBackup}
-                className="whitespace-nowrap w-full sm:w-auto"
-              >
-                {isExportingBackup ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Exportando...
-                  </>
-                ) : (
-                  <>
-                    <Download className="mr-2 h-4 w-4" /> Descargar Backup (JSON)
-                  </>
-                )}
-              </Button>
+
+              <label className="flex items-center gap-2 text-xs text-muted-foreground pt-2 border-t cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={excludeVaultInBackup}
+                  onChange={(e) => setExcludeVaultInBackup(e.target.checked)}
+                  className="rounded border-input accent-primary h-4 w-4"
+                />
+                <span>
+                  Excluir <strong>Bóveda Oscura</strong> (videos guardados, preferencias y PIN/biometría) por privacidad al exportar o importar
+                </span>
+              </label>
+
+              {pendingImportPreview && (
+                <div className="rounded-lg border border-primary/40 bg-primary/5 p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-primary">
+                      Vista previa del respaldo (v{pendingImportPreview.version})
+                    </span>
+                    <span className="text-muted-foreground">
+                      {pendingImportPreview.totalClarityDocs} docs Clarity ·{' '}
+                      {pendingImportPreview.sentinelSavedCount} guardados Sentinel
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Los registros se fusionarán de forma segura en tu cuenta sin borrar los actuales.
+                    {pendingImportPreview.excludedVault
+                      ? ' Contenido de Bóveda Oscura excluido.'
+                      : ''}
+                  </p>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setPendingImportPreview(null)}
+                      disabled={isImportingBackup}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={handleConfirmBackupRestore}
+                      disabled={isImportingBackup}
+                    >
+                      {isImportingBackup ? (
+                        <>
+                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                          Restaurando...
+                        </>
+                      ) : (
+                        'Confirmar Restauración'
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-lg border bg-muted/20">

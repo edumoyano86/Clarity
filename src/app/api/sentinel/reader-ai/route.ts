@@ -108,6 +108,7 @@ export async function POST(request: NextRequest) {
           const sourceText = `TÍTULO: ${title}\n\nCONTENIDO:\n${paragraphs.slice(0, 12).join('\n\n')}`;
           const res = await Promise.race([
             resilientGenerate({
+              tier: 'lite',
               system:
                 'Eres el asistente de lectura de Sentinel. Resume artículos en español claro, fiel al texto original y sin inventar información.',
               messages: [
@@ -173,6 +174,7 @@ export async function POST(request: NextRequest) {
         const numbered = paragraphs.map((p, idx) => `[${idx + 1}] ${p}`).join('\n\n');
         const res = await Promise.race([
           resilientGenerate({
+            tier: 'lite',
             system:
               'Eres un traductor editorial profesional al español neutro. Traduce fielmente manteniendo números, nombres propios y términos técnicos relevantes.',
             messages: [

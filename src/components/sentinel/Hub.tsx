@@ -23,17 +23,22 @@ import {
   ExternalLink,
   X,
   VolumeX,
+  History,
+  Folder,
+  Rss,
   type LucideIcon,
 } from 'lucide-react';
 import { addDoc, collection } from 'firebase/firestore';
 import { useFirestore, useUser } from '@/firebase';
 import { useUserPreferences } from '@/context/user-preferences-context';
 import { parseDealPriceToArs } from '@/lib/wishlist-budget';
+import { fetchWithFirebaseAuth } from '@/lib/sentinel/authFetch';
 import {
   DEFAULT_SPEED_DIALS,
   DEFAULT_VAULT_PREFERENCES,
   exportSavedItemsJson,
   loadSentinelUserSettings,
+  saveCustomFeeds,
   saveItemToStorage,
   saveSpeedDials,
   saveVaultPreferences,
@@ -43,7 +48,10 @@ import {
   DEFAULT_VAULT_SECURITY,
   type VaultSecurityConfig,
 } from '@/lib/sentinel/vaultSecurity';
-import { parseDurationToSeconds } from '@/lib/sentinel/vaultParsers';
+import {
+  filterVaultItemsByBlacklist,
+  parseDurationToSeconds,
+} from '@/lib/sentinel/vaultParsers';
 import { normalizeRecipeText } from '@/lib/sentinel/pastryMatcher';
 import {
   DEFAULT_TASTE_PREFERENCES,
@@ -52,6 +60,7 @@ import {
   selectAffinityDiscoveryTerms,
 } from '@/lib/sentinel/recommendationEngine';
 import type {
+  CustomRssFeed,
   FeedItem,
   FollowedCreator,
   SpeedDialItem,
@@ -96,6 +105,10 @@ const VaultAgeGateModal = dynamic(
 );
 const UrlImportModal = dynamic(
   () => import('./UrlImportModal').then((m) => m.UrlImportModal),
+  { ssr: false }
+);
+const CustomFeedsModal = dynamic(
+  () => import('./CustomFeedsModal').then((m) => m.CustomFeedsModal),
   { ssr: false }
 );
 
@@ -171,6 +184,9 @@ export function Hub({
   const [toastMessage, setToastMessage] = useState('');
   const [savedCategoryFilter, setSavedCategoryFilter] = useState('Todas');
   const [savedFolderFilter, setSavedFolderFilter] = useState('Todas');
+  const [savedSearchQuery, setSavedSearchQuery] = useState('');
+  const [savedReadFilter, setSavedReadFilter] = useState<'all' | 'unread' | 'read'>('all');
+  const [savedTagFilter, setSavedTagFilter] = useState('Todas');
 
   // Personalization UI filters
   const [forYouEnabled, setForYouEnabled] = useState(true);
@@ -186,7 +202,17 @@ export function Hub({
   const [editingNoteItem, setEditingNoteItem] = useState<FeedItem | null>(null);
   const [noteTextInput, setNoteTextInput] = useState('');
   const [noteFolderInput, setNoteFolderInput] = useState('General');
+  const [noteTagsInput, setNoteTagsInput] = useState('');
+  const [noteReadStatusInput, setNoteReadStatusInput] = useState<'unread' | 'read'>('unread');
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [customFeedsModalOpen, setCustomFeedsModalOpen] = useState(false);
+  const [customFeeds, setCustomFeeds] = useState<CustomRssFeed[]>([]);
+  const [customFeedItems, setCustomFeedItems] = useState<FeedItem[]>([]);
+
+  // Ephemeral Vault session history: STRICTLY RAM ONLY (never localStorage/sessionStorage/Firestore)
+  const [ephemeralVaultHistory, setEphemeralVaultHistory] = useState<FeedItem[]>([]);
+  const [vaultHistoryCollapsed, setVaultHistoryCollapsed] = useState(false);
+  const [vaultPlaylistFilter, setVaultPlaylistFilter] = useState<'live' | string>('live');
 
   // Unified Firestore settings (Speed Dials, Vault Prefs & Security)
   const [speedDials, setSpeedDials] = useState<SpeedDialItem[]>(DEFAULT_SPEED_DIALS);
@@ -273,6 +299,8 @@ export function Hub({
     if (isVault) {
       return {
         provider: vaultProvider,
+        enabledProviders: vaultPreferences.enabledProviders,
+        blockedTerms: vaultPreferences.blockedTerms,
         orientation: vaultPreferences.orientation,
         topic: vaultActiveTopic === 'Todos' ? '' : vaultActiveTopic,
         searchTerm: vaultAppliedSearch.trim(),
@@ -298,6 +326,8 @@ export function Hub({
     vaultActiveTopic,
     vaultAppliedSearch,
     vaultDuration,
+    vaultPreferences.blockedTerms,
+    vaultPreferences.enabledProviders,
     vaultPreferences.orientation,
     vaultProvider,
   ]);
@@ -370,6 +400,7 @@ export function Hub({
         onVaultSecurityChangeRef.current?.(settings.vaultSecurity);
         setFollowedCreators(settings.followedCreators || []);
         setTastePreferences(settings.tastePreferences || DEFAULT_TASTE_PREFERENCES);
+        setCustomFeeds(settings.customFeeds || []);
         if (settings.vaultPreferences.provider) {
           setVaultProvider(settings.vaultPreferences.provider);
         }
@@ -383,6 +414,65 @@ export function Hub({
     };
   }, [setFollowedCreators, setTastePreferences, storageCtx]);
 
+  // Fetch user custom RSS feeds when configured
+  useEffect(() => {
+    let active = true;
+    if (!customFeeds || customFeeds.length === 0) {
+      setCustomFeedItems([]);
+      return;
+    }
+    fetchWithFirebaseAuth('/api/sentinel/custom-feeds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ feeds: customFeeds }),
+    })
+      .then((res) => (res.ok ? res.json() : { items: [] }))
+      .then((data: { items?: FeedItem[] }) => {
+        if (active && Array.isArray(data.items)) {
+          setCustomFeedItems(data.items);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [customFeeds, refreshTrigger]);
+
+  // Clear RAM-only ephemeral Vault history whenever Vault locks or component unmounts
+  useEffect(() => {
+    if (isVaultLocked) {
+      setEphemeralVaultHistory([]);
+      setVaultPlaylistFilter('live');
+    }
+  }, [isVaultLocked]);
+
+  useEffect(() => {
+    return () => {
+      setEphemeralVaultHistory([]);
+    };
+  }, []);
+
+  const vaultDiscoveryTerms = useMemo(() => {
+    const profileTerms = selectAffinityDiscoveryTerms(
+      tasteProfile,
+      'Bóveda Oscura',
+      2,
+      vaultPreferences.orientation,
+      vaultPreferences.blockedTerms
+    );
+    const cleanBlocked = (vaultPreferences.blockedTerms || []).map((b) => b.toLowerCase());
+    const prefTagTerms = (vaultPreferences.tags || [])
+      .map((t) => t.trim())
+      .filter(
+        (t) =>
+          Boolean(t) &&
+          !cleanBlocked.some((b) => t.toLowerCase().includes(b)) &&
+          (vaultPreferences.orientation !== 'Gay' ||
+            !/^(?:milf|lesbiana|latina)$/i.test(t))
+      );
+    return Array.from(new Set([...profileTerms, ...prefTagTerms])).slice(0, 2);
+  }, [tasteProfile, vaultPreferences.blockedTerms, vaultPreferences.orientation, vaultPreferences.tags]);
+
   useEffect(() => {
     if (!isVault || !forYouEnabled || vaultAppliedSearch.trim() || vaultActiveTopic !== 'Todos') {
       if (appliedVaultAffinity.length > 0) setAppliedVaultAffinity([]);
@@ -390,25 +480,19 @@ export function Hub({
       return;
     }
 
-    const terms = selectAffinityDiscoveryTerms(
-      tasteProfile,
-      'Bóveda Oscura',
-      2,
-      vaultPreferences.orientation
-    );
-    const gateKey = `${forYouEnabled}:${vaultPreferences.orientation || 'Todo'}:${refreshTrigger || 0}:${terms.length > 0 ? 'ready' : 'empty'}`;
+    const gateKey = `${forYouEnabled}:${vaultPreferences.orientation || 'Todo'}:${refreshTrigger || 0}:${vaultDiscoveryTerms.join('|')}`;
     if (prevVaultAffinityGateRef.current !== gateKey) {
       prevVaultAffinityGateRef.current = gateKey;
-      setAppliedVaultAffinity(terms);
+      setAppliedVaultAffinity(vaultDiscoveryTerms);
     }
   }, [
     appliedVaultAffinity.length,
     forYouEnabled,
     isVault,
     refreshTrigger,
-    tasteProfile,
     vaultActiveTopic,
     vaultAppliedSearch,
+    vaultDiscoveryTerms,
     vaultPreferences.orientation,
   ]);
 
@@ -426,6 +510,8 @@ export function Hub({
     setVideoModalOpen(false);
     setSelectedVideoItem(null);
     setReaderModalOpen(false);
+    setEphemeralVaultHistory([]);
+    setVaultPlaylistFilter('live');
     setPrivacyBlur(true);
     onSelectCategory('Noticias');
 
@@ -629,6 +715,8 @@ export function Hub({
     setEditingNoteItem(item);
     setNoteTextInput(item.notes || '');
     setNoteFolderInput(item.folder || 'General');
+    setNoteTagsInput(Array.isArray(item.tags) ? item.tags.join(', ') : '');
+    setNoteReadStatusInput(item.readStatus === 'read' ? 'read' : 'unread');
     setNoteModalOpen(true);
   };
 
@@ -638,29 +726,62 @@ export function Hub({
     if (!url) return;
 
     const cleanFolder = noteFolderInput.trim() || 'General';
+    const cleanTags = Array.from(
+      new Set(
+        noteTagsInput
+          .split(',')
+          .map((t) => t.trim().replace(/^#+/, '').slice(0, 32))
+          .filter(Boolean)
+      )
+    ).slice(0, 20);
+
     await updateSavedItemMetadata(
       url,
-      { notes: noteTextInput, folder: cleanFolder },
+      {
+        notes: noteTextInput,
+        folder: cleanFolder,
+        tags: cleanTags,
+        readStatus: noteReadStatusInput,
+      },
       storageCtx
     );
 
+    const patchFields = {
+      notes: noteTextInput,
+      folder: cleanFolder,
+      tags: cleanTags,
+      readStatus: noteReadStatusInput,
+    };
+
     setSavedItems((prev) =>
-      prev.map((i) =>
-        (i.url || i.url_origen) === url
-          ? { ...i, notes: noteTextInput, folder: cleanFolder }
-          : i
-      )
+      prev.map((i) => ((i.url || i.url_origen) === url ? { ...i, ...patchFields } : i))
     );
     setLiveData((prev) =>
-      prev.map((i) =>
-        (i.url || i.url_origen) === url
-          ? { ...i, notes: noteTextInput, folder: cleanFolder }
-          : i
-      )
+      prev.map((i) => ((i.url || i.url_origen) === url ? { ...i, ...patchFields } : i))
     );
 
     setNoteModalOpen(false);
-    showToast('📝 Nota y carpeta guardadas');
+    showToast('📝 Nota, etiquetas y carpeta guardadas');
+  };
+
+  const handleToggleReadStatus = async (item: FeedItem) => {
+    const url = item.url || item.url_origen;
+    if (!url) return;
+    const nextStatus: 'unread' | 'read' = item.readStatus === 'read' ? 'unread' : 'read';
+    await updateSavedItemMetadata(url, { readStatus: nextStatus }, storageCtx);
+    setSavedItems((prev) =>
+      prev.map((i) => ((i.url || i.url_origen) === url ? { ...i, readStatus: nextStatus } : i))
+    );
+    setLiveData((prev) =>
+      prev.map((i) => ((i.url || i.url_origen) === url ? { ...i, readStatus: nextStatus } : i))
+    );
+    showToast(nextStatus === 'read' ? '✅ Marcado como Leído' : '🕒 Marcado como Pendiente', 1800);
+  };
+
+  const handleSaveCustomFeeds = async (nextFeeds: CustomRssFeed[]) => {
+    const saved = await saveCustomFeeds(nextFeeds, storageCtx);
+    setCustomFeeds(saved);
+    showToast(`📡 Fuentes RSS actualizadas (${saved.length})`);
   };
 
   const handleSelectFollowedCreator = (creator: FollowedCreator) => {
@@ -742,6 +863,29 @@ export function Hub({
     return Array.from(folders);
   }, [savedItems]);
 
+  const availableTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const item of savedItems) {
+      if (Array.isArray(item.tags)) {
+        for (const t of item.tags) {
+          const clean = String(t || '').trim();
+          if (clean) tags.add(clean);
+        }
+      }
+    }
+    return Array.from(tags);
+  }, [savedItems]);
+
+  const vaultSavedPlaylists = useMemo(() => {
+    const folders = new Set<string>();
+    for (const item of savedItems) {
+      if (item.category === 'Bóveda Oscura') {
+        folders.add(item.folder?.trim() || 'General');
+      }
+    }
+    return Array.from(folders);
+  }, [savedItems]);
+
   const activeCategoryFollows = useMemo(() => {
     if (isAll) return followedCreators;
     const activeBucket = normalizeTasteCategory(activeCategory);
@@ -760,9 +904,36 @@ export function Hub({
 
   const ActiveIcon = CATEGORY_ICONS[activeCategory] || Radio;
 
+  const combinedSourceItems = useMemo(() => {
+    if (isAll || isVault || customFeedItems.length === 0) return liveData;
+    const activeBucket = normalizeTasteCategory(activeCategory);
+    const matchingCustom = customFeedItems.filter((cf) => {
+      if (isNews && ['Noticias', 'Tecnología', 'Finanzas', 'Economía'].includes(cf.category)) {
+        return true;
+      }
+      return normalizeTasteCategory(cf.category) === activeBucket;
+    });
+    if (matchingCustom.length === 0) return liveData;
+    const seenUrls = new Set(liveData.map((it) => (it.url || it.url_origen || '').toLowerCase()));
+    const extras = matchingCustom.filter(
+      (cf) => !seenUrls.has((cf.url || cf.url_origen || '').toLowerCase())
+    );
+    return [...extras.slice(0, 8), ...liveData];
+  }, [activeCategory, customFeedItems, isAll, isNews, isVault, liveData]);
+
   const searchTerm = (searchQuery || '').trim().toLowerCase();
+  const savedSearchNorm = savedSearchQuery.trim().toLowerCase();
   const filteredItems = useMemo(() => {
-    const baseFiltered = liveData.filter((item) => {
+    if (isVault && vaultPlaylistFilter !== 'live') {
+      const playlistItems = savedItems.filter(
+        (item) =>
+          item.category === 'Bóveda Oscura' &&
+          (item.folder?.trim() || 'General').toLowerCase() === vaultPlaylistFilter.toLowerCase()
+      );
+      return filterVaultItemsByBlacklist(playlistItems, vaultPreferences.blockedTerms || []);
+    }
+
+    const baseFiltered = combinedSourceItems.filter((item) => {
       if (isAll && savedCategoryFilter !== 'Todas') {
         const cat = item.category || '';
         if (!cat.toLowerCase().includes(savedCategoryFilter.toLowerCase())) return false;
@@ -771,6 +942,33 @@ export function Hub({
       if (isAll && savedFolderFilter !== 'Todas') {
         const folderName = (item.folder || 'General').toLowerCase();
         if (folderName !== savedFolderFilter.toLowerCase()) return false;
+      }
+
+      if (isAll && savedReadFilter !== 'all') {
+        const status = item.readStatus === 'read' ? 'read' : 'unread';
+        if (status !== savedReadFilter) return false;
+      }
+
+      if (isAll && savedTagFilter !== 'Todas') {
+        const hasTag =
+          Array.isArray(item.tags) &&
+          item.tags.some((t) => String(t).toLowerCase() === savedTagFilter.toLowerCase());
+        if (!hasTag) return false;
+      }
+
+      if (isAll && savedSearchNorm) {
+        const fullSavedText = [
+          item.title || '',
+          item.description || '',
+          item.notes || '',
+          item.source_name || '',
+          item.folder || '',
+          ...(Array.isArray(item.tags) ? item.tags : []),
+          ...(Array.isArray(item.content_paragraphs) ? item.content_paragraphs.slice(0, 12) : []),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!fullSavedText.includes(savedSearchNorm)) return false;
       }
 
       if (isVault) {
@@ -814,23 +1012,38 @@ export function Hub({
       return titleMatch || sourceMatch || tagMatch || notesMatch;
     });
 
+    const blacklistedChecked = isVault
+      ? filterVaultItemsByBlacklist(baseFiltered, vaultPreferences.blockedTerms || [])
+      : baseFiltered;
+
     if (!isAll && forYouEnabled) {
-      return scoreFeedItemsByTaste(baseFiltered, tasteProfile, activeCategory);
+      return scoreFeedItemsByTaste(
+        blacklistedChecked,
+        tasteProfile,
+        activeCategory,
+        vaultPreferences.blockedTerms || []
+      );
     }
-    return baseFiltered;
+    return blacklistedChecked;
   }, [
     activeCategory,
+    combinedSourceItems,
     forYouEnabled,
     isAll,
     isPastryLab,
     isVault,
-    liveData,
     pastrySearchTerm,
     savedCategoryFilter,
     savedFolderFilter,
+    savedItems,
+    savedReadFilter,
+    savedSearchNorm,
+    savedTagFilter,
     searchTerm,
     tasteProfile,
     vaultDuration,
+    vaultPlaylistFilter,
+    vaultPreferences.blockedTerms,
     vaultProvider,
   ]);
 
@@ -902,14 +1115,7 @@ export function Hub({
                   const next = !forYouEnabled;
                   setForYouEnabled(next);
                   if (next && isVault && !vaultAppliedSearch && vaultActiveTopic === 'Todos') {
-                    setAppliedVaultAffinity(
-                      selectAffinityDiscoveryTerms(
-                        tasteProfile,
-                        'Bóveda Oscura',
-                        2,
-                        vaultPreferences.orientation
-                      )
-                    );
+                    setAppliedVaultAffinity(vaultDiscoveryTerms);
                   }
                 }}
                 className={`px-3.5 py-2.5 rounded-2xl border text-xs font-semibold flex items-center gap-1.5 transition-all ${
@@ -921,6 +1127,18 @@ export function Hub({
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{forYouEnabled ? 'Para Ti: Activo' : 'Para Ti: Off'}</span>
+              </button>
+            )}
+
+            {!isAll && !isVault && (
+              <button
+                type="button"
+                onClick={() => setCustomFeedsModalOpen(true)}
+                className="px-3.5 py-2.5 rounded-2xl bg-zinc-900/80 hover:bg-zinc-800 border border-white/10 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-all"
+                title="Administrar fuentes RSS y blogs personalizados"
+              >
+                <Rss className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Mis RSS ({customFeeds.length})</span>
               </button>
             )}
 
@@ -945,9 +1163,7 @@ export function Hub({
               type="button"
               onClick={() => {
                 if (isVault && forYouEnabled && !vaultAppliedSearch && vaultActiveTopic === 'Todos') {
-                  setAppliedVaultAffinity(
-                    selectAffinityDiscoveryTerms(tasteProfile, 'Bóveda Oscura', 2)
-                  );
+                  setAppliedVaultAffinity(vaultDiscoveryTerms);
                 }
                 refresh();
               }}
@@ -1042,6 +1258,8 @@ export function Hub({
           onLanguageChange={setNewsLanguage}
           newsSort={newsSort}
           onSortChange={setNewsSort}
+          customFeedsCount={customFeeds.length}
+          onOpenCustomFeeds={() => setCustomFeedsModalOpen(true)}
         />
       )}
 
@@ -1070,39 +1288,128 @@ export function Hub({
       )}
 
       {isVault && isAdultVerified && !isVaultLocked && (
-        <VaultControlsBar
-          vaultProvider={vaultProvider}
-          onProviderChange={setVaultProvider}
-          vaultOrientation={vaultPreferences.orientation || 'Todo'}
-          onOrientationChange={handleVaultOrientationChange}
-          vaultDuration={vaultDuration}
-          onDurationChange={setVaultDuration}
-          vaultActiveTopic={vaultActiveTopic}
-          onSelectTopic={(topic) => {
-            setVaultActiveTopic(topic);
-            setVaultCustomSearch('');
-            setVaultAppliedSearch('');
-            setSearchQuery('');
-          }}
-          vaultCustomSearch={vaultCustomSearch}
-          onCustomSearchChange={setVaultCustomSearch}
-          vaultAppliedSearch={vaultAppliedSearch}
-          onSearchSubmit={(term) => {
-            setVaultActiveTopic('');
-            setVaultAppliedSearch(term);
-            setSearchQuery(term);
-          }}
-          onClearSearch={() => {
-            setVaultCustomSearch('');
-            setVaultAppliedSearch('');
-            setSearchQuery('');
-            setVaultActiveTopic('Todos');
-          }}
-          onLockVault={onLockVault}
-          onTriggerPanic={handleTriggerPanic}
-          onOpenSettings={() => setVaultPrefsModalOpen(true)}
-          vaultMeta={vaultMeta}
-        />
+        <>
+          <VaultControlsBar
+            vaultProvider={vaultProvider}
+            onProviderChange={setVaultProvider}
+            enabledProviders={vaultPreferences.enabledProviders}
+            vaultOrientation={vaultPreferences.orientation || 'Todo'}
+            onOrientationChange={handleVaultOrientationChange}
+            vaultDuration={vaultDuration}
+            onDurationChange={setVaultDuration}
+            vaultActiveTopic={vaultActiveTopic}
+            onSelectTopic={(topic) => {
+              setVaultPlaylistFilter('live');
+              setVaultActiveTopic(topic);
+              setVaultCustomSearch('');
+              setVaultAppliedSearch('');
+              setSearchQuery('');
+            }}
+            vaultCustomSearch={vaultCustomSearch}
+            onCustomSearchChange={setVaultCustomSearch}
+            vaultAppliedSearch={vaultAppliedSearch}
+            onSearchSubmit={(term) => {
+              setVaultPlaylistFilter('live');
+              setVaultActiveTopic('');
+              setVaultAppliedSearch(term);
+              setSearchQuery(term);
+            }}
+            onClearSearch={() => {
+              setVaultPlaylistFilter('live');
+              setVaultCustomSearch('');
+              setVaultAppliedSearch('');
+              setSearchQuery('');
+              setVaultActiveTopic('Todos');
+            }}
+            onLockVault={() => {
+              setEphemeralVaultHistory([]);
+              setVaultPlaylistFilter('live');
+              onLockVault();
+            }}
+            onTriggerPanic={handleTriggerPanic}
+            onOpenSettings={() => setVaultPrefsModalOpen(true)}
+            vaultMeta={vaultMeta}
+          />
+
+          {/* 6.2 Playlists Privadas de Bóveda */}
+          {vaultSavedPlaylists.length > 0 && (
+            <section className="px-4 py-2.5 rounded-2xl bg-zinc-900/50 border border-rose-500/20 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-mono uppercase tracking-wider text-rose-300 flex items-center gap-1.5 mr-1">
+                <Folder className="w-3.5 h-3.5" />
+                Playlists Privadas:
+              </span>
+              <button
+                type="button"
+                onClick={() => setVaultPlaylistFilter('live')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all ${
+                  vaultPlaylistFilter === 'live'
+                    ? 'bg-rose-500/25 text-rose-200 border-rose-500/40'
+                    : 'bg-zinc-950/70 text-zinc-400 hover:text-white border-white/5'
+                }`}
+              >
+                Feed en vivo
+              </button>
+              {vaultSavedPlaylists.map((pl) => (
+                <button
+                  key={pl}
+                  type="button"
+                  onClick={() => setVaultPlaylistFilter(pl)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all ${
+                    vaultPlaylistFilter === pl
+                      ? 'bg-rose-500/25 text-rose-200 border-rose-500/40'
+                      : 'bg-zinc-950/70 text-zinc-400 hover:text-white border-white/5'
+                  }`}
+                >
+                  📁 {pl}
+                </button>
+              ))}
+            </section>
+          )}
+
+          {/* 6.3 Historial Efímero de Sesión (Solo RAM) */}
+          {ephemeralVaultHistory.length > 0 && (
+            <section className="px-4 py-3 rounded-2xl bg-zinc-900/60 border border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVaultHistoryCollapsed((prev) => !prev)}
+                  className="text-[11px] font-mono uppercase tracking-wider text-zinc-300 flex items-center gap-1.5 hover:text-white"
+                >
+                  <History className="w-3.5 h-3.5 text-rose-400" />
+                  <span>
+                    Vistos en esta sesión ({ephemeralVaultHistory.length}) · Solo RAM (se destruye con Pánico/Bloqueo)
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEphemeralVaultHistory([])}
+                  className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-rose-500/20 text-zinc-300 hover:text-rose-200 border border-white/10 text-[11px] font-semibold transition-colors"
+                >
+                  Limpiar ahora
+                </button>
+              </div>
+              {!vaultHistoryCollapsed && (
+                <div className="flex flex-wrap gap-2">
+                  {ephemeralVaultHistory.map((hItem) => (
+                    <button
+                      key={hItem.url || hItem.id}
+                      type="button"
+                      onClick={() => {
+                        videoOpenedAtRef.current = Date.now();
+                        setSelectedVideoItem(hItem);
+                        setVideoModalOpen(true);
+                      }}
+                      className="max-w-[230px] truncate px-2.5 py-1.5 rounded-xl bg-zinc-950/80 hover:bg-rose-500/15 border border-white/10 hover:border-rose-500/40 text-xs text-zinc-200 transition-colors text-left"
+                      title={hItem.title}
+                    >
+                      ▶ {hItem.title}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </>
       )}
 
       {isAll && (
@@ -1112,6 +1419,13 @@ export function Hub({
           savedFolderFilter={savedFolderFilter}
           availableFolders={availableFolders}
           onSelectFolder={setSavedFolderFilter}
+          savedSearchQuery={savedSearchQuery}
+          onSavedSearchChange={setSavedSearchQuery}
+          savedReadFilter={savedReadFilter}
+          onSelectReadFilter={setSavedReadFilter}
+          savedTagFilter={savedTagFilter}
+          availableTags={availableTags}
+          onSelectTagFilter={setSavedTagFilter}
           onOpenImport={() => setImportModalOpen(true)}
           onExportJson={() => exportSavedItemsJson(user?.uid)}
         />
@@ -1154,9 +1468,13 @@ export function Hub({
           item={editingNoteItem}
           noteText={noteTextInput}
           folderText={noteFolderInput}
+          tagsText={noteTagsInput}
+          readStatus={noteReadStatusInput}
           existingFolders={availableFolders}
           onNoteTextChange={setNoteTextInput}
           onFolderTextChange={setNoteFolderInput}
+          onTagsTextChange={setNoteTagsInput}
+          onReadStatusChange={setNoteReadStatusInput}
           onClose={() => setNoteModalOpen(false)}
           onSave={handleSaveNoteSubmit}
         />
@@ -1170,12 +1488,27 @@ export function Hub({
         onImport={handleImportUrl}
       />
 
+      <CustomFeedsModal
+        isOpen={customFeedsModalOpen}
+        onClose={() => setCustomFeedsModalOpen(false)}
+        feeds={customFeeds}
+        onSaveFeeds={handleSaveCustomFeeds}
+      />
+
       <VaultPreferencesModal
         isOpen={vaultPrefsModalOpen}
         onClose={() => setVaultPrefsModalOpen(false)}
         onSave={(newPrefs) => {
           setVaultPreferences(newPrefs);
-          if (newPrefs.provider) setVaultProvider(newPrefs.provider);
+          if (newPrefs.provider) {
+            setVaultProvider(newPrefs.provider);
+          } else if (
+            vaultProvider !== 'all' &&
+            newPrefs.enabledProviders &&
+            !newPrefs.enabledProviders.includes(vaultProvider)
+          ) {
+            setVaultProvider('all');
+          }
         }}
         onDisableVault={() => {
           if (onToggleVaultEnabled) {
@@ -1321,10 +1654,20 @@ export function Hub({
                         }}
                         onOpenVideo={(it) => {
                           videoOpenedAtRef.current = Date.now();
+                          if (it.category === 'Bóveda Oscura') {
+                            const vidUrl = it.url || it.url_origen || it.id;
+                            setEphemeralVaultHistory((prev) =>
+                              [it, ...prev.filter((p) => (p.url || p.url_origen || p.id) !== vidUrl)].slice(
+                                0,
+                                20
+                              )
+                            );
+                          }
                           setSelectedVideoItem(it);
                           setVideoModalOpen(true);
                         }}
                         onEditNotes={handleOpenNoteEditor}
+                        onToggleReadStatus={isAll ? handleToggleReadStatus : undefined}
                         onSendToWishlist={user?.uid ? handleSendDealToWishlist : undefined}
                         onTasteFeedback={(it, action) => void handleTasteFeedback(it, action)}
                         onMuteSource={(it) => void handleMuteSource(it)}

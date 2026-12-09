@@ -36,6 +36,7 @@ export async function scanReceiptWithAI(input: ReceiptScanInput): Promise<Receip
     const { imageBase64 } = input;
 
     const response = await resilientGenerate({
+      tier: 'lite',
       system: `
 Eres un asistente especializado en extracción de datos contables de tickets, facturas y comprobantes fiscales (OCR financiero).
 Tu tarea es leer la imagen del ticket o factura y extraer con la máxima precisión:

@@ -57,6 +57,7 @@ export async function POST(request: NextRequest) {
 
     try {
       const aiRes = await resilientGenerate({
+        tier: 'lite',
         system:
           'Extrae movimientos financieros (gastos o ingresos) desde alertas bancarias o emails de billeteras argentinas.',
         messages: [
@@ -111,6 +112,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const aiRes = await resilientGenerate({
+      tier: 'lite',
       system:
         'Eres un auditor contable experto en resúmenes bancarios y tarjetas de crédito de Argentina y LATAM. Extrae consumos, débitos y acreditaciones evitando duplicar encabezados o totales finales.',
       messages: [

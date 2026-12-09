@@ -60,6 +60,8 @@ export function useSentinelFeed({
         affinityTerms: requestOptions.affinityTerms,
         mode: requestOptions.mode,
         provider: requestOptions.provider,
+        enabledProviders: requestOptions.enabledProviders,
+        blockedTerms: requestOptions.blockedTerms,
         orientation: requestOptions.orientation,
         duration: requestOptions.duration,
       }),

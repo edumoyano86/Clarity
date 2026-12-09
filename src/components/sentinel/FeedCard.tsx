@@ -31,9 +31,12 @@ import {
   ThumbsUp,
   ThumbsDown,
   VolumeX,
+  CheckCircle2,
+  Clock,
   type LucideIcon,
 } from 'lucide-react';
 import type { FeedItem, TasteFeedbackAction } from '@/lib/sentinel/types';
+import { getVaultPlaybackMode } from '@/lib/sentinel/vaultParsers';
 
 interface CategoryStyle {
   badge: string;
@@ -129,6 +132,7 @@ export interface FeedCardProps {
   onSendToWishlist?: (item: FeedItem) => void;
   onTasteFeedback?: (item: FeedItem, action: TasteFeedbackAction) => void;
   onMuteSource?: (item: FeedItem) => void;
+  onToggleReadStatus?: (item: FeedItem) => void;
 }
 
 export function FeedCard({
@@ -145,6 +149,7 @@ export function FeedCard({
   onSendToWishlist,
   onTasteFeedback,
   onMuteSource,
+  onToggleReadStatus,
 }: FeedCardProps) {
   const [revealed, setRevealed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -157,6 +162,7 @@ export function FeedCard({
     CATEGORY_STYLES[displayCategory] || CATEGORY_STYLES[item.category] || CATEGORY_STYLES.default;
   const CategoryIcon = styleConfig.icon;
   const isVault = item.category === 'Bóveda Oscura';
+  const vaultPlaybackMode = isVault ? getVaultPlaybackMode(item) : null;
   const isRecipe = item.category === 'Laboratorio (Pastelería)';
   const isDeal = item.category === 'Cazador de Precios' || Boolean(item.price);
   const shouldBlur = isVault && privacyBlur && !revealed;
@@ -352,14 +358,32 @@ export function FeedCard({
 
           {/* Barra Inferior del Thumbnail */}
           <div className="absolute bottom-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
-            {item.price ? (
+            {isVault && vaultPlaybackMode ? (
+              <div className="flex items-center gap-1.5 pointer-events-auto">
+                {item.badge && item.badge.includes('⏱️') && (
+                  <span className="text-[11px] font-mono font-bold tracking-wider text-amber-300 bg-black/90 border border-amber-500/40 px-2.5 py-0.5 rounded-md backdrop-blur-md shadow-md flex items-center gap-1">
+                    {item.badge}
+                  </span>
+                )}
+                <span
+                  className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md border backdrop-blur-md shadow-md ${
+                    vaultPlaybackMode === 'in_app'
+                      ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/40'
+                      : 'bg-amber-950/90 text-amber-300 border-amber-500/40'
+                  }`}
+                  title={
+                    vaultPlaybackMode === 'in_app'
+                      ? 'Reproducible dentro del reproductor modal de Sentinel'
+                      : 'Este portal bloquea embeds; abrirá en portal oficial o fallback'
+                  }
+                >
+                  {vaultPlaybackMode === 'in_app' ? '▶ In-App' : '↗ Portal oficial'}
+                </span>
+              </div>
+            ) : item.price ? (
               <span className="text-xs font-mono font-bold tracking-wider text-emerald-300 bg-black/90 border border-emerald-500/40 px-2.5 py-0.5 rounded-md backdrop-blur-md shadow-md flex items-center gap-1 pointer-events-auto">
                 <Tag className="w-3 h-3 text-emerald-400" />
                 <span>{item.price}</span>
-              </span>
-            ) : isVault && item.badge && item.badge.includes('⏱️') ? (
-              <span className="text-[11px] font-mono font-bold tracking-wider text-amber-300 bg-black/90 border border-amber-500/40 px-2.5 py-0.5 rounded-md backdrop-blur-md shadow-md flex items-center gap-1 pointer-events-auto">
-                {item.badge}
               </span>
             ) : (
               <div />
@@ -485,6 +509,34 @@ export function FeedCard({
               >
                 <Sparkles className="w-3 h-3" />
                 <span>+ Deseos</span>
+              </button>
+            )}
+
+            {isSaved && onToggleReadStatus && !isVault && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleReadStatus(item);
+                }}
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg border transition-colors ${
+                  item.readStatus === 'read'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border-white/10'
+                }`}
+                title="Marcar como Leído o Pendiente"
+              >
+                {item.readStatus === 'read' ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Leído</span>
+                  </>
+                ) : (
+                  <>
+                    <Clock className="w-3 h-3" />
+                    <span>Pendiente</span>
+                  </>
+                )}
               </button>
             )}
 

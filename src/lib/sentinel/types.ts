@@ -56,6 +56,7 @@ export interface FeedItem {
   created_at: string;
   notes?: string;
   folder?: string;
+  readStatus?: 'unread' | 'read';
   _affinityScore?: number;
   _affinityReasons?: string[];
 }
@@ -100,12 +101,24 @@ export interface FeedApiResponse {
   meta: FeedApiMeta;
 }
 
+export type VaultConcreteProvider = Exclude<VaultProviderId, 'all'>;
+
 export interface VaultPreferences {
   provider: VaultProviderId;
   orientation: VaultOrientation;
   tags: string[];
   defaultDuration?: VaultDurationFilter;
+  blockedTerms?: string[];
+  enabledProviders?: VaultConcreteProvider[];
   updated_at?: string;
+}
+
+export interface CustomRssFeed {
+  id: string;
+  name: string;
+  url: string;
+  category: string;
+  createdAt: string;
 }
 
 export interface SpeedDialItem {

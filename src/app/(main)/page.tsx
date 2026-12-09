@@ -4,8 +4,9 @@ import { SummaryCards } from "@/components/dashboard/summary-cards";
 import { ExpensesChart } from "@/components/dashboard/expenses-chart";
 import { RecentTransactions } from "@/components/dashboard/recent-transactions";
 import { SavingsSuggestions } from "@/components/dashboard/savings-suggestions";
-import { Categoria, Appointment, Transaction, Investment, Account, WishlistItem, SavingsGoal, RecurringTransaction, CreditCard, InstallmentPlan } from "@/lib/definitions";
+import { Categoria, Appointment, Transaction, Investment, Account, WishlistItem, SavingsGoal, RecurringTransaction, CreditCard, InstallmentPlan, WalletAccount } from "@/lib/definitions";
 import { computeMonthlySummariesFromTransactions, syncMonthlySummaryDoc } from "@/lib/monthly-summaries";
+import { useUserPreferences } from "@/context/user-preferences-context";
 import { Button } from "@/components/ui/button";
 import { useCollection, useFirestore, useUser, useMemoFirebase } from "@/firebase";
 import { UpcomingAppointments } from "@/components/dashboard/upcoming-appointments";
@@ -23,6 +24,7 @@ import { QuickStart } from "@/components/onboarding/quick-start";
 import { useDashboardPortfolio, type PortfolioPeriod } from "@/hooks/use-dashboard-portfolio";
 import { WalletsSummary } from "@/components/dashboard/wallets-summary";
 import { MonthlyReportDialog } from "@/components/dashboard/monthly-report-dialog";
+import { AnnualReportDialog } from "@/components/dashboard/annual-report-dialog";
 import { ClarityScoreWidget } from "@/components/dashboard/clarity-score-widget";
 import { CashFlowForecastCard } from "@/components/dashboard/cash-flow-forecast";
 import { MoneyLeaksWidget } from "@/components/dashboard/money-leaks-widget";
@@ -41,6 +43,7 @@ const CHART_COLORS = [
 export default function DashboardPage() {
   const { user, isUserLoading } = useUser();
   const firestore = useFirestore();
+  const { dollarRate } = useUserPreferences();
   const [periodo, setPeriodo] = useState<Periodo>('mes_actual');
   const [portfolioPeriod, setPortfolioPeriod] = useState<PortfolioPeriod>(90);
   const syncedSummaryRef = useRef<string>('');
@@ -130,6 +133,12 @@ export default function DashboardPage() {
     return collection(firestore, 'users', user.uid, 'installmentPlans');
   }, [firestore, user]);
   const { data: installmentPlans } = useCollection<InstallmentPlan>(installmentPlansQuery);
+
+  const walletsQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return collection(firestore, 'users', user.uid, 'wallets');
+  }, [firestore, user]);
+  const { data: wallets } = useCollection<WalletAccount>(walletsQuery);
 
   const dashboardData = useMemo(() => {
     if (!transactions || !categorias) return null;
@@ -321,6 +330,15 @@ export default function DashboardPage() {
               topCategories={dashboardData?.gastosPorCategoria.map((c) => ({ name: c.name, amount: c.total })) || []}
               needsAmount={(dashboardData?.totalIngresos || 0) * 0.5}
               wantsAmount={(dashboardData?.totalIngresos || 0) * 0.3}
+            />
+            <AnnualReportDialog
+              transactions={transactions || []}
+              categories={categorias || []}
+              accounts={accounts || []}
+              wallets={wallets || []}
+              investments={investments || []}
+              installmentPlans={installmentPlans || []}
+              dollarRate={dollarRate}
             />
             {periodos.map(p => (
                 <Button

@@ -142,16 +142,9 @@ export type ProxyUrlValidation =
   | { ok: true; url: URL }
   | { ok: false; status: number; reason: string };
 
-/**
- * Validates that an outbound URL uses HTTP(S), has no embedded credentials,
- * does not target internal/private IPs, and belongs to Sentinel's curated allowlist.
- */
-export function validateSentinelProxyUrl(
-  rawUrl: string,
-  options?: { allowlist?: readonly string[] }
-): ProxyUrlValidation {
-  if (!rawUrl || typeof rawUrl !== 'string') {
-    return { ok: false, status: 400, reason: 'URL inválida o vacía' };
+function validateBaseOutboundHttpUrl(rawUrl: string): ProxyUrlValidation {
+  if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim().length > 1000) {
+    return { ok: false, status: 400, reason: 'URL inválida, vacía o demasiado larga' };
   }
 
   let parsed: URL;
@@ -162,7 +155,7 @@ export function validateSentinelProxyUrl(
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { ok: false, status: 400, reason: 'Protocolo no permitido' };
+    return { ok: false, status: 400, reason: 'Protocolo no permitido (solo HTTP/HTTPS)' };
   }
 
   if (parsed.username || parsed.password) {
@@ -174,14 +167,38 @@ export function validateSentinelProxyUrl(
   }
 
   const hostname = parsed.hostname.toLowerCase();
-  if (isPrivateOrReservedIp(hostname) || isIpLiteral(hostname)) {
+  if (!hostname.includes('.') || isPrivateOrReservedIp(hostname) || isIpLiteral(hostname)) {
     return { ok: false, status: 403, reason: 'Host interno o IP directa bloqueada por seguridad' };
   }
 
+  return { ok: true, url: parsed };
+}
+
+/**
+ * Validates that an outbound URL uses HTTP(S), has no embedded credentials,
+ * does not target internal/private IPs, and belongs to Sentinel's curated allowlist.
+ */
+export function validateSentinelProxyUrl(
+  rawUrl: string,
+  options?: { allowlist?: readonly string[] }
+): ProxyUrlValidation {
+  const baseCheck = validateBaseOutboundHttpUrl(rawUrl);
+  if (!baseCheck.ok) return baseCheck;
+
+  const hostname = baseCheck.url.hostname.toLowerCase();
   const allowlist = options?.allowlist ?? ALLOWED_SENTINEL_DOMAINS;
   if (!isAllowedSentinelHostname(hostname, allowlist)) {
     return { ok: false, status: 403, reason: `Dominio no autorizado en Sentinel: ${hostname}` };
   }
 
-  return { ok: true, url: parsed };
+  return baseCheck;
+}
+
+/**
+ * Validates a user-provided custom RSS/Atom feed URL against anti-SSRF rules
+ * (public domain, standard ports 80/443, HTTP/HTTPS, no credentials or private IPs)
+ * without requiring the domain to be pre-listed in Sentinel's curated allowlist.
+ */
+export function validateCustomRssUrl(rawUrl: string): ProxyUrlValidation {
+  return validateBaseOutboundHttpUrl(rawUrl);
 }

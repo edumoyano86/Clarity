@@ -309,14 +309,29 @@ function getPreferredVaultDuration(
 export function scoreFeedItemsByTaste(
   items: FeedItem[],
   profile: UserTasteProfile,
-  activeCategory = 'Todo'
+  activeCategory = 'Todo',
+  blockedTerms: string[] = []
 ): FeedItem[] {
-  if (!items.length || profile.totalSignals === 0) return items;
+  const cleanBlocked = blockedTerms
+    .map((t) => normalizeText(t))
+    .filter(Boolean);
+
+  const nonBlockedItems =
+    cleanBlocked.length === 0
+      ? items
+      : items.filter((item) => {
+          const full = normalizeText(
+            `${item.title || ''} ${item.description || ''} ${item.source_name || ''} ${(item.tags || []).join(' ')}`
+          );
+          return !cleanBlocked.some((term) => full.includes(term));
+        });
+
+  if (!nonBlockedItems.length || profile.totalSignals === 0) return nonBlockedItems;
 
   const isGlobalTab = activeCategory === 'Todo' || activeCategory === 'all';
   const fallbackBucketKey = normalizeTasteCategory(activeCategory);
 
-  const visibleItems = items.filter((item) => {
+  const visibleItems = nonBlockedItems.filter((item) => {
     const bucketKey = isGlobalTab ? normalizeTasteCategory(item.category) : fallbackBucketKey;
     const bucket = profile.buckets[bucketKey];
     const srcLower = normalizeText(item.source_name || '');
@@ -472,18 +487,24 @@ export function selectAffinityDiscoveryTerms(
   profile: UserTasteProfile,
   activeCategory: string,
   maxTerms = 2,
-  orientation?: string
+  orientation?: string,
+  blockedTerms: string[] = []
 ): string[] {
   const bucketKey = normalizeTasteCategory(activeCategory);
   const bucket = profile.buckets[bucketKey];
   const isGayOrientation =
     bucketKey === 'vault' && (orientation || '').trim().toLowerCase() === 'gay';
+  const cleanBlocked = blockedTerms.map((t) => normalizeText(t)).filter(Boolean);
   const terms: string[] = [];
   const seen = new Set<string>();
 
   const isCompatibleTerm = (candidate: string): boolean => {
+    const normCand = normalizeText(candidate);
+    if (cleanBlocked.some((b) => normCand.includes(b) || b.includes(normCand))) {
+      return false;
+    }
     if (!isGayOrientation) return true;
-    const tokens = normalizeText(candidate).split(' ').filter(Boolean);
+    const tokens = normCand.split(' ').filter(Boolean);
     return !tokens.some((tok) => GAY_EXCLUDED_AFFINITY_TERMS.test(tok));
   };
 

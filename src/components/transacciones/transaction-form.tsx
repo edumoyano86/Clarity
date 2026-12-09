@@ -32,6 +32,8 @@ import { collection, addDoc, doc, setDoc, runTransaction } from 'firebase/firest
 import { scanReceiptWithAI } from '@/ai/flows/receipt-scanner';
 import { availableIcons } from '@/lib/icons';
 import { Icon } from '../icons';
+import { VoiceExpenseButton } from './voice-expense-button';
+import type { VoiceParsedTransaction } from '@/app/api/transacciones/voice-parse/route';
 
 const TransactionSchema = z.object({
   id: z.string().optional(),
@@ -217,6 +219,37 @@ export function TransactionForm({ categorias, accounts, transactions = [], userI
             setIsScanning(false);
         } finally {
             if (receiptInputRef.current) receiptInputRef.current.value = '';
+        }
+    };
+
+    const handleVoiceParsed = (parsed: VoiceParsedTransaction) => {
+        if (parsed.amount && parsed.amount > 0) {
+            setValue('amount', parsed.amount);
+        }
+        if (parsed.description) {
+            setValue('description', parsed.description);
+        }
+        if (parsed.currency) {
+            setValue('currency', parsed.currency);
+            setValue('exchangeRate', getExchangeRateToArs(parsed.currency, dollarRate));
+        }
+        if (parsed.dateIso) {
+            const parsedDate = new Date(`${parsed.dateIso}T12:00:00`);
+            if (!isNaN(parsedDate.getTime())) {
+                setValue('date', parsedDate);
+            }
+        }
+        if (activeTab === 'gasto' && parsed.suggestedCategoryName) {
+            const target = parsed.suggestedCategoryName.toLowerCase();
+            const matched = displayCategories.find(
+                (c) => c.name.toLowerCase().includes(target) || target.includes(c.name.toLowerCase())
+            );
+            if (matched) {
+                setValue('categoryId', matched.id);
+            } else {
+                setNewCategoryName(parsed.suggestedCategoryName);
+                setIsCreatingCategory(true);
+            }
         }
     };
     
@@ -413,44 +446,59 @@ export function TransactionForm({ categorias, accounts, transactions = [], userI
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-4">
             <input type="hidden" {...register('id')} />
 
-            {activeTab === 'gasto' && (
-                <div className="rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                        <Sparkles className="h-4 w-4 text-primary shrink-0" />
-                        <div>
-                            <p className="text-xs font-semibold">¿Tienes un ticket o comprobante?</p>
-                            <p className="text-[11px] text-muted-foreground">La IA completará monto, comercio y fecha automáticamente.</p>
-                        </div>
+            <div className="rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-primary shrink-0" />
+                    <div>
+                        <p className="text-xs font-semibold">
+                            {activeTab === 'gasto' ? 'Carga rápida por Ticket o Voz' : 'Dictado rápido por Voz'}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                            {activeTab === 'gasto'
+                                ? 'Escanea una factura o dicta "Gasté 15 mil en súper".'
+                                : 'Dicta "Cobré 250 mil de honorarios" para autocompletar.'}
+                        </p>
                     </div>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isScanning}
-                        onClick={() => receiptInputRef.current?.click()}
-                        className="text-xs h-8 shrink-0 bg-background"
-                    >
-                        {isScanning ? (
-                            <>
-                                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                                Leyendo...
-                            </>
-                        ) : (
-                            <>
-                                <Camera className="mr-1.5 h-3.5 w-3.5" />
-                                Escanear (IA)
-                            </>
-                        )}
-                    </Button>
-                    <input
-                        type="file"
-                        ref={receiptInputRef}
-                        onChange={handleReceiptFileChange}
-                        accept="image/*"
-                        className="hidden"
-                    />
                 </div>
-            )}
+                <div className="flex items-center gap-2 shrink-0">
+                    <VoiceExpenseButton
+                        categories={displayCategories.map((c) => c.name)}
+                        activeTab={activeTab}
+                        onParsed={handleVoiceParsed}
+                    />
+                    {activeTab === 'gasto' && (
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={isScanning}
+                                onClick={() => receiptInputRef.current?.click()}
+                                className="text-xs h-8 shrink-0 bg-background"
+                            >
+                                {isScanning ? (
+                                    <>
+                                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                        Leyendo...
+                                    </>
+                                ) : (
+                                    <>
+                                        <Camera className="mr-1.5 h-3.5 w-3.5" />
+                                        Escanear (IA)
+                                    </>
+                                )}
+                            </Button>
+                            <input
+                                type="file"
+                                ref={receiptInputRef}
+                                onChange={handleReceiptFileChange}
+                                accept="image/*"
+                                className="hidden"
+                            />
+                        </>
+                    )}
+                </div>
+            </div>
 
             <div>
                 <Label htmlFor="description">Descripción</Label>

@@ -766,3 +766,55 @@ export function parsePornhubApiVideos(
   }
   return items;
 }
+
+/**
+ * Removes Vault items matching any user-blacklisted term, tag, or creator name.
+ */
+export function filterVaultItemsByBlacklist(
+  items: FeedItem[],
+  blockedTerms: string[] = []
+): FeedItem[] {
+  const cleanTerms = blockedTerms
+    .map((t) => String(t || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (cleanTerms.length === 0 || items.length === 0) return items;
+
+  return items.filter((item) => {
+    const haystack = [
+      item.title || '',
+      item.description || '',
+      item.source_name || '',
+      ...(Array.isArray(item.tags) ? item.tags : []),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return !cleanTerms.some((term) => haystack.includes(term));
+  });
+}
+
+/**
+ * Predicts whether a Vault card can play inside the in-app iframe modal or opens
+ * its official external portal directly (e.g., xHamster blocks embed playback).
+ */
+export function getVaultPlaybackMode(
+  item: Pick<FeedItem, 'url' | 'url_origen' | 'embed_url' | 'source_name'>
+): 'in_app' | 'external_portal' {
+  const targetUrl = (item.url || item.url_origen || '').toLowerCase();
+  const source = (item.source_name || '').toLowerCase();
+
+  if (targetUrl.includes('xhamster.com') || source.includes('xhamster')) {
+    return 'external_portal';
+  }
+  if (item.embed_url && !item.embed_url.toLowerCase().includes('xhamster.com')) {
+    return 'in_app';
+  }
+  if (
+    targetUrl.includes('xvideos.com') ||
+    targetUrl.includes('redtube.com') ||
+    targetUrl.includes('pornhub.com') ||
+    targetUrl.includes('youjizz.com')
+  ) {
+    return 'in_app';
+  }
+  return 'external_portal';
+}
