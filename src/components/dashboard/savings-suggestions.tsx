@@ -67,7 +67,7 @@ export function SavingsSuggestions({ userId }: { userId: string }) {
         )}
         {!isLoading && !hasGenerated && (
           <p className="text-sm text-muted-foreground text-center py-4">
-            Haz clic en "Generar" para recibir sugerencias de ahorro personalizadas de nuestra IA.
+            Haz clic en &ldquo;Generar&rdquo; para recibir sugerencias de ahorro personalizadas de nuestra IA.
           </p>
         )}
       </CardContent>

@@ -1,55 +1,66 @@
+'use client';
+
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  X, 
-  ExternalLink, 
-  Heart, 
-  Clock, 
-  Users, 
-  Sparkles, 
-  Check, 
-  Copy, 
-  ChefHat, 
-  BookOpen, 
-  Scale, 
-  Layers, 
+import {
+  X,
+  ExternalLink,
+  Heart,
+  Clock,
+  Users,
+  Sparkles,
+  Check,
+  Copy,
+  ChefHat,
+  BookOpen,
+  Scale,
+  Layers,
   CheckCircle2,
   Plus,
   Minus,
   RotateCcw,
   Sliders,
-  Maximize2,
-  AlertCircle
 } from 'lucide-react';
-import { extractArticleDetails } from '@/lib/sentinel/articleExtractor';
-import { 
-  PAN_PRESETS, 
-  calculatePanScaleFactor, 
+import {
+  extractArticleDetails,
+  type ExtractedArticleDetails,
+} from '@/lib/sentinel/articleExtractor';
+import {
+  PAN_PRESETS,
+  calculatePanScaleFactor,
   scaleIngredientsList,
-  calculatePanArea 
+  calculatePanArea,
 } from '@/lib/sentinel/recipeScaler';
+import type { FeedItem } from '@/lib/sentinel/types';
 
-export function ReaderModal({ 
-  item, 
-  isOpen, 
-  onClose, 
-  isSaved, 
-  onToggleSave 
-}) {
-  const [details, setDetails] = useState(null);
+export interface ReaderModalProps {
+  item: FeedItem | null;
+  isOpen: boolean;
+  onClose: () => void;
+  isSaved: boolean;
+  onToggleSave?: (item: FeedItem) => void;
+}
+
+export function ReaderModal({
+  item,
+  isOpen,
+  onClose,
+  isSaved,
+  onToggleSave,
+}: ReaderModalProps) {
+  const [details, setDetails] = useState<ExtractedArticleDetails | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('ingredients'); // 'ingredients' | 'steps'
-  const [checkedIngredients, setCheckedIngredients] = useState({});
+  const [activeTab, setActiveTab] = useState<'ingredients' | 'steps'>('ingredients');
+  const [checkedIngredients, setCheckedIngredients] = useState<Record<number, boolean>>({});
   const [copiedToast, setCopiedToast] = useState(false);
 
-  // Estados del Escalador y Conversor de Moldes (Abierto por defecto para recetas)
   const [isScalerOpen, setIsScalerOpen] = useState(true);
-  const [scalerMode, setScalerMode] = useState('mold'); // 'mold' | 'servings' | 'quick'
+  const [scalerMode, setScalerMode] = useState<'mold' | 'servings' | 'quick'>('mold');
   const [originPanId, setOriginPanId] = useState('round-20');
   const [destPanId, setDestPanId] = useState('round-24');
   const [baseServings, setBaseServings] = useState(4);
   const [targetServings, setTargetServings] = useState(4);
   const [quickMultiplier, setQuickMultiplier] = useState(1.0);
-  const [activeFactorType, setActiveFactorType] = useState('none'); // 'none' | 'mold' | 'servings' | 'quick'
+  const [activeFactorType, setActiveFactorType] = useState<'none' | 'mold' | 'servings' | 'quick'>('none');
 
   const isRecipe = item?.category === 'Laboratorio (Pastelería)';
   const targetUrl = item?.url || item?.url_origen;
@@ -64,29 +75,34 @@ export function ReaderModal({
 
     let isMounted = true;
     setLoading(true);
+    setActiveTab('ingredients');
     setCheckedIngredients({});
+    setIsScalerOpen(Boolean(isRecipe));
     setActiveFactorType('none');
 
-    extractArticleDetails(targetUrl).then(data => {
-      if (isMounted) {
-        setDetails(data);
-        const detectedServings = data?.baseServings || 4;
-        setBaseServings(detectedServings);
-        setTargetServings(detectedServings);
-        setLoading(false);
-      }
-    }).catch(() => {
-      if (isMounted) setLoading(false);
-    });
+    extractArticleDetails(targetUrl)
+      .then((data: ExtractedArticleDetails | null) => {
+        if (isMounted) {
+          setDetails(data);
+          const detectedServings = data?.baseServings || 4;
+          setBaseServings(detectedServings);
+          setTargetServings(detectedServings);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (isMounted) setLoading(false);
+      });
 
-    return () => { isMounted = false; };
-  }, [isOpen, targetUrl]);
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, targetUrl, isRecipe]);
 
-  // Cálculo del Factor de Escala Activo
   const activeFactor = useMemo(() => {
     if (activeFactorType === 'mold') {
-      const orig = PAN_PRESETS.find(p => p.id === originPanId);
-      const dest = PAN_PRESETS.find(p => p.id === destPanId);
+      const orig = PAN_PRESETS.find((p) => p.id === originPanId);
+      const dest = PAN_PRESETS.find((p) => p.id === destPanId);
       return calculatePanScaleFactor(orig, dest);
     }
     if (activeFactorType === 'servings') {
@@ -99,19 +115,36 @@ export function ReaderModal({
     return 1.0;
   }, [activeFactorType, originPanId, destPanId, baseServings, targetServings, quickMultiplier]);
 
-  // Lista de ingredientes escalados en tiempo real
   const displayIngredients = useMemo(() => {
     if (!details?.ingredients || details.ingredients.length === 0) return [];
     if (activeFactor === 1.0) return details.ingredients;
     return scaleIngredientsList(details.ingredients, activeFactor);
   }, [details?.ingredients, activeFactor]);
 
+  const articleParagraphs = useMemo(() => {
+    const extracted = details?.steps && details.steps.length > 0 ? details.steps : [];
+    const rssFallback =
+      item?.content_paragraphs && item.content_paragraphs.length > 0
+        ? item.content_paragraphs
+        : [];
+    if (extracted.length >= rssFallback.length && extracted.length > 0) {
+      return { list: extracted, fromRssFallback: false };
+    }
+    if (rssFallback.length > 0) {
+      return { list: rssFallback, fromRssFallback: true };
+    }
+    if (details?.description && details.description.length > (item?.description?.length ?? 0)) {
+      return { list: [details.description], fromRssFallback: false };
+    }
+    return { list: extracted, fromRssFallback: false };
+  }, [details?.steps, details?.description, item?.content_paragraphs, item?.description]);
+
   if (!isOpen || !item) return null;
 
-  const toggleIngredientCheck = (idx) => {
-    setCheckedIngredients(prev => ({
+  const toggleIngredientCheck = (idx: number) => {
+    setCheckedIngredients((prev) => ({
       ...prev,
-      [idx]: !prev[idx]
+      [idx]: !prev[idx],
     }));
   };
 
@@ -127,30 +160,27 @@ export function ReaderModal({
     setActiveFactorType('mold');
   };
 
-  const handleApplyServings = (val) => {
+  const handleApplyServings = (val: number) => {
     const nextVal = Math.max(1, Math.min(24, val));
     setTargetServings(nextVal);
     setActiveFactorType('servings');
   };
 
-  const handleApplyQuick = (mult) => {
+  const handleApplyQuick = (mult: number) => {
     setQuickMultiplier(mult);
-    if (mult === 1.0) {
-      setActiveFactorType('none');
-    } else {
-      setActiveFactorType('quick');
-    }
+    setActiveFactorType(mult === 1.0 ? 'none' : 'quick');
   };
 
   const handleCopyShoppingList = () => {
-    const list = displayIngredients && displayIngredients.length > 0 
-      ? displayIngredients 
-      : (details?.ingredients || (item.description ? [item.description] : ['Ingredientes de ' + item.title]));
+    const list =
+      displayIngredients && displayIngredients.length > 0
+        ? displayIngredients
+        : details?.ingredients || (item.description ? [item.description] : ['Ingredientes de ' + item.title]);
 
     let scaleNote = '';
     if (activeFactor !== 1.0) {
       if (activeFactorType === 'mold') {
-        const dest = PAN_PRESETS.find(p => p.id === destPanId);
+        const dest = PAN_PRESETS.find((p) => p.id === destPanId);
         scaleNote = `\n📐 Adaptada para ${dest?.label || 'molde modificado'} (Factor x${activeFactor})`;
       } else if (activeFactorType === 'servings') {
         scaleNote = `\n👥 Adaptada para ${targetServings} porciones (Factor x${activeFactor})`;
@@ -159,9 +189,10 @@ export function ReaderModal({
       }
     }
 
-    const formatted = `🛒 LISTA DE COMPRAS (Sentinel)\nReceta: ${item.title}${scaleNote}\n\n` + 
-      list.map(i => `• ${i}`).join('\n') + 
-      `\n\nFuente: ${targetUrl}`;
+    const formatted =
+      `🛒 LISTA DE COMPRAS (Sentinel)\nReceta: ${item.title}${scaleNote}\n\n` +
+      list.map((i: string) => `• ${i}`).join('\n') +
+      `\n\nFuente: ${targetUrl || ''}`;
 
     navigator.clipboard.writeText(formatted).then(() => {
       setCopiedToast(true);
@@ -169,19 +200,18 @@ export function ReaderModal({
     });
   };
 
-  const origPanObj = PAN_PRESETS.find(p => p.id === originPanId);
-  const destPanObj = PAN_PRESETS.find(p => p.id === destPanId);
+  const origPanObj = PAN_PRESETS.find((p) => p.id === originPanId);
+  const destPanObj = PAN_PRESETS.find((p) => p.id === destPanId);
   const origArea = Math.round(calculatePanArea(origPanObj));
   const destArea = Math.round(calculatePanArea(destPanObj));
   const moldDiffPercent = origArea > 0 ? Math.round(((destArea - origArea) / origArea) * 100) : 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-xl animate-fadeIn">
-      <div 
+      <div
         className="w-full max-w-3xl max-h-[92vh] rounded-3xl bg-zinc-950 border border-white/10 shadow-2xl overflow-hidden flex flex-col relative"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Glow ambient background */}
         <div className="absolute -top-32 -right-32 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-32 -left-32 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
 
@@ -202,22 +232,20 @@ export function ReaderModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Botón ❤️ Me gusta */}
             <button
               type="button"
               onClick={() => onToggleSave && onToggleSave(item)}
               className={`p-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                isSaved 
-                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/50' 
+                isSaved
+                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/50'
                   : 'bg-zinc-900 text-zinc-400 hover:text-rose-300 border-white/10'
               }`}
-              title={isSaved ? "Quitar de tus guardados" : "Guardar en tu colección"}
+              title={isSaved ? 'Quitar de tus guardados' : 'Guardar en tu colección'}
             >
               <Heart className={`w-4 h-4 ${isSaved ? 'fill-rose-500 text-rose-500' : ''}`} />
               <span className="hidden sm:inline">{isSaved ? 'Guardado' : 'Me gusta'}</span>
             </button>
 
-            {/* Abrir web externa */}
             <a
               href={targetUrl}
               target="_blank"
@@ -228,7 +256,6 @@ export function ReaderModal({
               <ExternalLink className="w-4 h-4" />
             </a>
 
-            {/* Cerrar modal */}
             <button
               type="button"
               onClick={onClose}
@@ -242,17 +269,15 @@ export function ReaderModal({
 
         {/* Modal Content Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-          
-          {/* Banner Hero Image */}
           {(details?.image || item.image_url) && (
             <div className="relative w-full h-44 sm:h-56 rounded-2xl overflow-hidden bg-zinc-900 border border-white/5">
-              <img 
-                src={details?.image || item.image_url} 
-                alt={item.title} 
+              <img
+                src={details?.image || item.image_url}
+                alt={item.title}
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/20 to-transparent" />
-              
+
               <div className="absolute bottom-3 left-4 right-4 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-mono px-3 py-1 rounded-full bg-zinc-950/80 border border-white/10 text-zinc-300 backdrop-blur-md">
                   Fuente: {item.source_name || details?.source || 'Web'}
@@ -266,8 +291,8 @@ export function ReaderModal({
                     </span>
                     <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/40 backdrop-blur-md flex items-center gap-1">
                       <Users className="w-3.5 h-3.5" />
-                      {activeFactor !== 1.0 && activeFactorType === 'servings' 
-                        ? `${targetServings} porciones (adaptado)` 
+                      {activeFactor !== 1.0 && activeFactorType === 'servings'
+                        ? `${targetServings} porciones (adaptado)`
                         : details.servings}
                     </span>
                   </div>
@@ -276,7 +301,6 @@ export function ReaderModal({
             </div>
           )}
 
-          {/* Toast de Copiado */}
           {copiedToast && (
             <div className="p-3 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-2 animate-fadeIn">
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
@@ -284,7 +308,6 @@ export function ReaderModal({
             </div>
           )}
 
-          {/* Si es una RECETA: Selector de pestañas Ingredientes / Preparación */}
           {isRecipe && (
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
               <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-900/80 border border-white/5">
@@ -315,7 +338,6 @@ export function ReaderModal({
                 </button>
               </div>
 
-              {/* Botones de acción: Copiar WhatsApp & Toggle Escalador */}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -344,11 +366,8 @@ export function ReaderModal({
             </div>
           )}
 
-          {/* PANEL DEL ESCALADOR DE INGREDIENTES Y CONVERSOR DE MOLDES */}
           {isRecipe && isScalerOpen && (
             <div className="p-4 sm:p-5 rounded-2xl bg-zinc-900/90 border border-amber-500/30 shadow-xl space-y-4 animate-fadeIn">
-              
-              {/* Header del panel */}
               <div className="flex items-center justify-between gap-2 border-b border-white/5 pb-3">
                 <div className="flex items-center gap-2">
                   <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
@@ -382,7 +401,6 @@ export function ReaderModal({
                 )}
               </div>
 
-              {/* Selector de modo del escalador */}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -424,12 +442,9 @@ export function ReaderModal({
                 </button>
               </div>
 
-              {/* CONTENIDO MODO 1: CONVERSOR DE MOLDES */}
               {scalerMode === 'mold' && (
                 <div className="space-y-3 pt-1">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    
-                    {/* Molde Origen */}
                     <div className="space-y-1.5">
                       <label className="text-[11px] font-mono text-zinc-400 block">
                         Molde original de la receta:
@@ -442,8 +457,10 @@ export function ReaderModal({
                         }}
                         className="w-full bg-zinc-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500/50"
                       >
-                        {PAN_PRESETS.map(pan => (
-                          <option key={pan.id} value={pan.id}>{pan.label}</option>
+                        {PAN_PRESETS.map((pan) => (
+                          <option key={pan.id} value={pan.id}>
+                            {pan.label}
+                          </option>
                         ))}
                       </select>
                       <span className="text-[10px] font-mono text-zinc-500 block">
@@ -451,7 +468,6 @@ export function ReaderModal({
                       </span>
                     </div>
 
-                    {/* Molde Destino */}
                     <div className="space-y-1.5">
                       <label className="text-[11px] font-mono text-amber-400 font-semibold block">
                         Tu molde en casa (Destino):
@@ -464,18 +480,18 @@ export function ReaderModal({
                         }}
                         className="w-full bg-zinc-950 border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                       >
-                        {PAN_PRESETS.map(pan => (
-                          <option key={pan.id} value={pan.id}>{pan.label}</option>
+                        {PAN_PRESETS.map((pan) => (
+                          <option key={pan.id} value={pan.id}>
+                            {pan.label}
+                          </option>
                         ))}
                       </select>
                       <span className="text-[10px] font-mono text-zinc-500 block">
                         Superficie base: ~{destArea} cm²
                       </span>
                     </div>
-
                   </div>
 
-                  {/* Resumen matemático del cambio de molde */}
                   <div className="p-3 rounded-xl bg-zinc-950/80 border border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 text-zinc-300">
                       <Sparkles className="w-4 h-4 text-amber-400" />
@@ -498,7 +514,6 @@ export function ReaderModal({
                 </div>
               )}
 
-              {/* CONTENIDO MODO 2: ESCALADOR POR PORCIONES */}
               {scalerMode === 'servings' && (
                 <div className="space-y-3 pt-1">
                   <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-4 rounded-xl bg-zinc-950/80 border border-white/5">
@@ -521,12 +536,8 @@ export function ReaderModal({
                       </button>
 
                       <div className="text-center min-w-[70px]">
-                        <span className="text-lg font-bold text-amber-400 block leading-tight">
-                          {targetServings}
-                        </span>
-                        <span className="text-[10px] font-mono text-zinc-400 uppercase">
-                          Porciones
-                        </span>
+                        <span className="text-lg font-bold text-amber-400 block leading-tight">{targetServings}</span>
+                        <span className="text-[10px] font-mono text-zinc-400 uppercase">Porciones</span>
                       </div>
 
                       <button
@@ -540,7 +551,9 @@ export function ReaderModal({
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
-                    <span>Factor aplicado: <strong className="text-amber-400">x{activeFactor}</strong></span>
+                    <span>
+                      Factor aplicado: <strong className="text-amber-400">x{activeFactor}</strong>
+                    </span>
                     <button
                       type="button"
                       onClick={() => handleApplyServings(baseServings)}
@@ -552,7 +565,6 @@ export function ReaderModal({
                 </div>
               )}
 
-              {/* CONTENIDO MODO 3: MULTIPLICADOR LIBRE */}
               {scalerMode === 'quick' && (
                 <div className="space-y-2 pt-1">
                   <span className="text-[11px] font-mono text-zinc-400 block">
@@ -564,8 +576,8 @@ export function ReaderModal({
                       { mult: 1.0, label: '1x (Original)' },
                       { mult: 1.5, label: '1.5x' },
                       { mult: 2.0, label: '2x (Doble)' },
-                      { mult: 3.0, label: '3x (Triple)' }
-                    ].map(btn => (
+                      { mult: 3.0, label: '3x (Triple)' },
+                    ].map((btn) => (
                       <button
                         key={btn.mult}
                         type="button"
@@ -582,21 +594,16 @@ export function ReaderModal({
                   </div>
                 </div>
               )}
-
             </div>
           )}
 
-          {/* CONTENIDO: Spinner si está extrayendo */}
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-3">
               <div className="w-8 h-8 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-              <p className="text-xs font-mono text-zinc-400">
-                Extrayendo receta limpia sin publicidad...
-              </p>
+              <p className="text-xs font-mono text-zinc-400">Extrayendo receta limpia sin publicidad...</p>
             </div>
           ) : (
             <>
-              {/* CASO RECETA: TAB INGREDIENTES */}
               {isRecipe && activeTab === 'ingredients' && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between text-xs text-zinc-400">
@@ -615,8 +622,8 @@ export function ReaderModal({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {displayIngredients.length > 0 ? (
-                      displayIngredients.map((ing, idx) => {
-                        const isChecked = checkedIngredients[idx];
+                      displayIngredients.map((ing: string, idx: number) => {
+                        const isChecked = Boolean(checkedIngredients[idx]);
                         return (
                           <div
                             key={idx}
@@ -627,19 +634,22 @@ export function ReaderModal({
                                 : 'bg-zinc-900/80 hover:bg-zinc-800 border-white/5 text-zinc-200 hover:border-amber-500/30'
                             }`}
                           >
-                            <div className={`w-5 h-5 rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
-                              isChecked ? 'bg-emerald-500 border-emerald-400 text-zinc-950' : 'border-zinc-700 bg-zinc-950'
-                            }`}>
+                            <div
+                              className={`w-5 h-5 rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+                                isChecked ? 'bg-emerald-500 border-emerald-400 text-zinc-950' : 'border-zinc-700 bg-zinc-950'
+                              }`}
+                            >
                               {isChecked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                             </div>
-                            <span className="text-xs sm:text-sm font-medium leading-snug">
-                              {ing}
-                            </span>
+                            <span className="text-xs sm:text-sm font-medium leading-snug">{ing}</span>
                           </div>
                         );
                       })
                     ) : (
-                      <div className="col-span-2 p-6 rounded-2xl bg-zinc-900/60 border border-white/5 text-center text-xs text-zinc-400 space-y-2">
+                      <div className="col-span-2 p-6 rounded-2xl bg-zinc-900/60 border border-white/5 text-center text-xs text-zinc-400 space-y-2.5">
+                        {details?.blockedReason && (
+                          <p className="text-amber-300/90 font-medium">{details.blockedReason}</p>
+                        )}
                         <p>{item.description || 'Ingredientes detallados en la fuente original.'}</p>
                         <a
                           href={targetUrl}
@@ -656,25 +666,32 @@ export function ReaderModal({
                 </div>
               )}
 
-              {/* CASO RECETA: TAB PASO A PASO */}
               {isRecipe && activeTab === 'steps' && (
                 <div className="space-y-3.5">
-                  {(details?.steps && details.steps.length > 0) ? (
-                    details.steps.map((step, idx) => (
-                      <div 
-                        key={idx}
-                        className="p-4 rounded-2xl bg-zinc-900/70 border border-white/5 space-y-1.5 transition-all hover:border-amber-500/20"
-                      >
-                        <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400">
-                          Paso {idx + 1}
-                        </span>
-                        <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                          {step}
-                        </p>
-                      </div>
-                    ))
+                  {articleParagraphs.list.length > 0 ? (
+                    <>
+                      {articleParagraphs.fromRssFallback && (
+                        <div className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300 font-medium">
+                          Vista previa del feed RSS{details?.blockedReason ? ` · ${details.blockedReason}` : ''}
+                        </div>
+                      )}
+                      {articleParagraphs.list.map((step: string, idx: number) => (
+                        <div
+                          key={idx}
+                          className="p-4 rounded-2xl bg-zinc-900/70 border border-white/5 space-y-1.5 transition-all hover:border-amber-500/20"
+                        >
+                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400">
+                            Paso {idx + 1}
+                          </span>
+                          <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">{step}</p>
+                        </div>
+                      ))}
+                    </>
                   ) : (
-                    <div className="p-6 rounded-2xl bg-zinc-900/60 border border-white/5 text-center text-xs text-zinc-400 space-y-2">
+                    <div className="p-6 rounded-2xl bg-zinc-900/60 border border-white/5 text-center text-xs text-zinc-400 space-y-2.5">
+                      {details?.blockedReason && (
+                        <p className="text-amber-300/90 font-medium">{details.blockedReason}</p>
+                      )}
                       <p>{item.description || 'Instrucciones disponibles en la fuente original.'}</p>
                       <a
                         href={targetUrl}
@@ -690,36 +707,58 @@ export function ReaderModal({
                 </div>
               )}
 
-              {/* CASO NOTICIA GENERAL (Tecnología, Finanzas, MTB) */}
               {!isRecipe && (
                 <div className="space-y-4">
-                  {/* Título Completo de la Noticia */}
                   <div className="space-y-2 pb-3 border-b border-white/5">
                     <h1 className="text-lg sm:text-2xl font-extrabold text-white leading-tight tracking-tight">
                       {item.title}
                     </h1>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400 font-mono">
-                      <span>Fuente: <strong className="text-cyan-400">{item.source_name || details?.source || 'Web'}</strong></span>
-                      {item.created_at && <span>• {new Date(item.created_at).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })}</span>}
+                      <span>
+                        Fuente: <strong className="text-cyan-400">{item.source_name || details?.source || 'Web'}</strong>
+                      </span>
+                      {item.created_at && (
+                        <span>
+                          •{' '}
+                          {new Date(item.created_at).toLocaleDateString('es-ES', {
+                            day: 'numeric',
+                            month: 'long',
+                            year: 'numeric',
+                          })}
+                        </span>
+                      )}
                     </div>
                   </div>
 
                   <div className="prose prose-invert max-w-none space-y-3 text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                    {item.description && (
-                      <div className="p-4 rounded-2xl bg-zinc-900/80 border border-cyan-500/20 font-medium text-zinc-200">
-                        {item.description}
+                    {details?.blockedReason && (
+                      <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300">
+                        {articleParagraphs.list.length > 0
+                          ? `Vista previa del feed RSS · ${details.blockedReason}`
+                          : details.blockedReason}
                       </div>
                     )}
 
-                    {details?.steps && details.steps.length > 0 ? (
-                      details.steps.map((para, i) => (
+                    {item.description &&
+                      !articleParagraphs.list.some((p) =>
+                        p.trim().toLowerCase().startsWith(item.description!.trim().slice(0, 60).toLowerCase())
+                      ) && (
+                        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-cyan-500/20 font-medium text-zinc-200">
+                          {item.description}
+                        </div>
+                      )}
+
+                    {articleParagraphs.list.length > 0 ? (
+                      articleParagraphs.list.map((para: string, i: number) => (
                         <p key={i} className="text-zinc-300 leading-relaxed">
                           {para}
                         </p>
                       ))
                     ) : (
                       <p className="text-zinc-400 italic">
-                        Puedes continuar leyendo la cobertura completa y análisis multimedia directamente en la fuente.
+                        {details?.blockedReason
+                          ? 'El medio original limita la lectura automática dentro de la ventana; puedes abrir el artículo directamente en su sitio oficial.'
+                          : 'Puedes continuar leyendo la cobertura completa y análisis multimedia directamente en la fuente.'}
                       </p>
                     )}
                   </div>
@@ -742,7 +781,6 @@ export function ReaderModal({
               )}
             </>
           )}
-
         </div>
       </div>
     </div>

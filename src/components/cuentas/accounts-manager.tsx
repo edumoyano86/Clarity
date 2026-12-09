@@ -861,7 +861,7 @@ export function AccountsManager({ accounts, transactions = [], userId }: Account
               </span>{' '}
               y el saldo pendiente de{' '}
               <span className="font-bold text-foreground">
-                "{paymentToDelete?.account.name}"
+                &ldquo;{paymentToDelete?.account.name}&rdquo;
               </span>{' '}
               se recalculará automáticamente.
             </AlertDialogDescription>

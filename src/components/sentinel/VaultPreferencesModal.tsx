@@ -1,45 +1,83 @@
+'use client';
+
 import React, { useState, useEffect } from 'react';
-import { 
-  ShieldAlert, 
-  X, 
-  Plus, 
-  Check, 
-  Lock, 
-  Sparkles, 
-  Film, 
+import {
+  ShieldAlert,
+  X,
+  Plus,
+  Check,
   SlidersHorizontal,
   Compass,
-  Globe
+  Globe,
 } from 'lucide-react';
-import { supabase } from '@/lib/sentinel/supabaseClient';
+import { useFirestore, useUser } from '@/firebase';
+import { saveVaultPreferences } from '@/lib/sentinel/savedItemsService';
+import type { VaultOrientation, VaultPreferences, VaultProviderId } from '@/lib/sentinel/types';
 
-const PROVIDERS = [
+const PROVIDERS: Array<{ id: VaultProviderId; label: string }> = [
   { id: 'all', label: 'Todas las fuentes' },
   { id: 'xvideos', label: 'XVideos' },
   { id: 'xhamster', label: 'xHamster' },
   { id: 'redtube', label: 'RedTube' },
-  { id: 'eporner', label: 'Eporner HD' },
+  { id: 'youjizz', label: 'YouJizz' },
   { id: 'pornhub', label: 'Pornhub' },
 ];
 
-const ORIENTATIONS = ['Todo', 'Hetero', 'Gay', 'Bi', 'Trans'];
+function normalizeProviderId(raw?: string): VaultProviderId {
+  if (!raw || raw === 'eporner') return raw === 'eporner' ? 'youjizz' : 'all';
+  return raw as VaultProviderId;
+}
+
+const ORIENTATIONS: VaultOrientation[] = ['Todo', 'Hetero', 'Gay', 'Bi', 'Trans'];
 
 const TOPIC_SUGGESTIONS = [
-  'Amateur', 'Milf', 'POV', 'Lesbiana', 'Latina', 
-  'Anal', 'Trío', 'Masaje', 'Creampie', 'Cosplay', 
-  'Vintage', 'BDSM', 'HD 4K', 'Japonesa'
+  'Amateur',
+  'Milf',
+  'POV',
+  'Lesbiana',
+  'Latina',
+  'Anal',
+  'Trío',
+  'Masaje',
+  'Creampie',
+  'Cosplay',
+  'Vintage',
+  'BDSM',
+  'HD 4K',
+  'Japonesa',
 ];
 
-export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault, currentPreferences }) {
-  const [provider, setProvider] = useState(currentPreferences?.provider || 'all');
-  const [orientation, setOrientation] = useState(currentPreferences?.orientation || 'Todo');
-  const [tags, setTags] = useState(currentPreferences?.tags || ['Amateur', 'HD 4K']);
+export interface VaultPreferencesModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSave?: (prefs: VaultPreferences) => void;
+  onDisableVault?: () => void;
+  onRequireAgeReverify?: () => void;
+  currentPreferences?: VaultPreferences;
+}
+
+export function VaultPreferencesModal({
+  isOpen,
+  onClose,
+  onSave,
+  onDisableVault,
+  onRequireAgeReverify,
+  currentPreferences,
+}: VaultPreferencesModalProps) {
+  const { user } = useUser();
+  const firestore = useFirestore();
+
+  const [provider, setProvider] = useState<VaultProviderId>(() =>
+    normalizeProviderId(currentPreferences?.provider)
+  );
+  const [orientation, setOrientation] = useState<VaultOrientation>(currentPreferences?.orientation || 'Todo');
+  const [tags, setTags] = useState<string[]>(currentPreferences?.tags || ['Amateur', 'HD 4K']);
   const [tagInput, setTagInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (currentPreferences) {
-      setProvider(currentPreferences.provider || 'all');
+      setProvider(normalizeProviderId(currentPreferences.provider));
       setOrientation(currentPreferences.orientation || 'Todo');
       setTags(currentPreferences.tags || ['Amateur', 'HD 4K']);
     }
@@ -47,7 +85,7 @@ export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault,
 
   if (!isOpen) return null;
 
-  function handleAddTag(tagToAdd) {
+  function handleAddTag(tagToAdd?: string) {
     const val = (tagToAdd || tagInput).trim();
     if (val && !tags.includes(val) && tags.length < 12) {
       setTags([...tags, val]);
@@ -55,41 +93,52 @@ export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault,
     }
   }
 
-  function handleRemoveTag(tagToRemove) {
-    setTags(tags.filter(t => t !== tagToRemove));
+  function handleRemoveTag(tagToRemove: string) {
+    setTags(tags.filter((t) => t !== tagToRemove));
   }
 
   async function handleSave() {
     setIsSaving(true);
-    const prefs = {
+    const prefs: VaultPreferences = {
       provider,
       orientation,
       tags,
-      updated_at: new Date().toISOString()
+      defaultDuration: currentPreferences?.defaultDuration || 'all',
+      updated_at: new Date().toISOString(),
     };
 
     try {
-      localStorage.setItem('sentinel_vault_preferences', JSON.stringify(prefs));
-    } catch (e) {
-      console.warn('Error al guardar en localStorage:', e);
+      await saveVaultPreferences(prefs, { uid: user?.uid, firestore });
+    } catch (err) {
+      console.warn('Error al guardar preferencias en Firestore:', err);
+    } finally {
+      setIsSaving(false);
     }
 
-    if (supabase) {
-      try {
-        await supabase
-          .from('sentinel_vault_preferences')
-          .insert([prefs]);
-      } catch (err) {}
-    }
-
-    setIsSaving(false);
     if (onSave) onSave(prefs);
-    if (onClose) onClose();
+    onClose();
+  }
+
+  function handleLockWithVerification() {
+    onClose();
+    if (onRequireAgeReverify) {
+      onRequireAgeReverify();
+      return;
+    }
+    try {
+      const uid = user?.uid;
+      localStorage.removeItem('clarity_vault_adult_verified');
+      localStorage.setItem('clarity_vault_locked', 'true');
+      if (uid) {
+        localStorage.removeItem(`clarity_vault_adult_verified:${uid}`);
+        localStorage.setItem(`clarity_vault_locked:${uid}`, 'true');
+      }
+    } catch {}
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
-      <div 
+      <div
         className="w-full max-w-lg rounded-3xl bg-zinc-950/95 border border-rose-500/30 shadow-2xl shadow-rose-950/50 overflow-hidden flex flex-col relative"
         onClick={(e) => e.stopPropagation()}
       >
@@ -179,8 +228,13 @@ export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault,
                 type="text"
                 value={tagInput}
                 onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddTag(); } }}
-                placeholder="Añade cualquier categoría o actriz (ej: Latina, Cosplay, POV)..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddTag();
+                  }
+                }}
+                placeholder="Añade cualquier categoría o tema (ej: Latina, Cosplay, POV)..."
                 className="flex-1 bg-zinc-900/90 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-rose-500/50"
               />
               <button
@@ -195,7 +249,9 @@ export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault,
 
             <div className="flex flex-wrap gap-1.5 min-h-[32px] p-2 rounded-xl bg-zinc-900/50 border border-white/5">
               {tags.length === 0 ? (
-                <span className="text-[11px] text-zinc-500 font-mono italic">Sin tópicos específicos (feed general)</span>
+                <span className="text-[11px] text-zinc-500 font-mono italic">
+                  Sin tópicos específicos (feed general)
+                </span>
               ) : (
                 tags.map((tag) => (
                   <span
@@ -203,11 +259,7 @@ export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault,
                     className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30"
                   >
                     #{tag}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTag(tag)}
-                      className="hover:text-white"
-                    >
+                    <button type="button" onClick={() => handleRemoveTag(tag)} className="hover:text-white">
                       <X className="w-3 h-3" />
                     </button>
                   </span>
@@ -231,7 +283,7 @@ export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault,
             </div>
           </div>
 
-          {/* 4. Opciones de Seguridad y Desactivación Total */}
+          {/* 4. Control del Canal */}
           <div className="pt-3 border-t border-white/5 space-y-2">
             <label className="text-xs font-mono uppercase tracking-wider text-zinc-400 block">
               Control del Canal (+18)
@@ -242,7 +294,7 @@ export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault,
                   type="button"
                   onClick={() => {
                     onDisableVault();
-                    if (onClose) onClose();
+                    onClose();
                   }}
                   className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold transition-colors text-center"
                 >
@@ -251,16 +303,10 @@ export function VaultPreferencesModal({ isOpen, onClose, onSave, onDisableVault,
               )}
               <button
                 type="button"
-                onClick={() => {
-                  try {
-                    localStorage.removeItem('sentinel_vault_age_verified');
-                  } catch {}
-                  if (onClose) onClose();
-                  window.location.reload();
-                }}
-                className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-white/5 text-xs font-medium transition-colors text-center"
+                onClick={handleLockWithVerification}
+                className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 text-xs font-medium transition-colors text-center"
               >
-                🔒 Bloquear con Verificación +18
+                🔒 Bloquear y Pedir Edad +18 de Nuevo
               </button>
             </div>
           </div>

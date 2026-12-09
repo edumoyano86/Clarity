@@ -8,7 +8,7 @@
 
 import { ai } from '@/ai/genkit';
 import { z } from 'zod';
-import { getCachedMarketHistory, setCachedMarketHistory } from '@/lib/market-cache';
+import { getOrFetchMarketHistory } from '@/lib/market-cache';
 
 const StockHistoryInputSchema = z.object({
   symbol: z.string().describe('The stock ticker symbol (e.g., "AAPL").'),
@@ -34,63 +34,60 @@ const stockPriceHistoryFlow = ai.defineFlow(
   },
   async (input) => {
     const cacheKey = `stock_history:${input.symbol.toUpperCase()}:${Math.floor(input.from / 86400)}:${Math.floor(input.to / 86400)}`;
-    const cached = getCachedMarketHistory<StockHistoryOutput>(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const apiKey = process.env.FINNHUB_API_KEY;
-    if (apiKey) {
-      const url = `https://finnhub.io/api/v1/stock/candle?symbol=${input.symbol}&resolution=D&from=${input.from}&to=${input.to}&token=${apiKey}`;
-      try {
-        const response = await fetch(url);
-        if (response.ok) {
-          const data = await response.json();
-          if (data.s !== 'no_data' && data.t && data.t.length > 0) {
-            const history: Record<string, number> = {};
-            for (let i = 0; i < data.t.length; i++) {
-              const date = new Date(data.t[i] * 1000);
-              const utcDateStr = date.toISOString().split('T')[0];
-              history[utcDateStr] = data.c[i];
+    return getOrFetchMarketHistory<StockHistoryOutput>(
+      cacheKey,
+      async () => {
+        const apiKey = process.env.FINNHUB_API_KEY;
+        if (apiKey) {
+          const url = `https://finnhub.io/api/v1/stock/candle?symbol=${input.symbol}&resolution=D&from=${input.from}&to=${input.to}&token=${apiKey}`;
+          try {
+            const response = await fetch(url);
+            if (response.ok) {
+              const data = await response.json();
+              if (data.s !== 'no_data' && data.t && data.t.length > 0) {
+                const history: Record<string, number> = {};
+                for (let i = 0; i < data.t.length; i++) {
+                  const date = new Date(data.t[i] * 1000);
+                  const utcDateStr = date.toISOString().split('T')[0];
+                  history[utcDateStr] = data.c[i];
+                }
+                return { history };
+              }
             }
-            const result = { history };
-            setCachedMarketHistory(cacheKey, result);
-            return result;
+          } catch (e) {
+            console.warn(`Finnhub history failed for ${input.symbol}, trying Yahoo Finance fallback:`, e);
           }
         }
-      } catch (e) {
-        console.warn(`Finnhub history failed for ${input.symbol}, trying Yahoo Finance fallback:`, e);
-      }
-    }
 
-    // Fallback: Yahoo Finance historical chart API
-    try {
-      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(input.symbol)}?period1=${input.from}&period2=${input.to}&interval=1d`;
-      const yahooRes = await fetch(yahooUrl);
-      if (yahooRes.ok) {
-        const yahooData = await yahooRes.json();
-        const chartResult = yahooData?.chart?.result?.[0];
-        const timestamps = chartResult?.timestamp;
-        const closes = chartResult?.indicators?.quote?.[0]?.close;
+        // Fallback: Yahoo Finance historical chart API
+        try {
+          const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(input.symbol)}?period1=${input.from}&period2=${input.to}&interval=1d`;
+          const yahooRes = await fetch(yahooUrl);
+          if (yahooRes.ok) {
+            const yahooData = await yahooRes.json();
+            const chartResult = yahooData?.chart?.result?.[0];
+            const timestamps = chartResult?.timestamp;
+            const closes = chartResult?.indicators?.quote?.[0]?.close;
 
-        if (Array.isArray(timestamps) && Array.isArray(closes) && timestamps.length > 0) {
-          const history: Record<string, number> = {};
-          for (let i = 0; i < timestamps.length; i++) {
-            const val = closes[i];
-            if (typeof val === 'number') {
-              const dateStr = new Date(timestamps[i] * 1000).toISOString().split('T')[0];
-              history[dateStr] = val;
+            if (Array.isArray(timestamps) && Array.isArray(closes) && timestamps.length > 0) {
+              const history: Record<string, number> = {};
+              for (let i = 0; i < timestamps.length; i++) {
+                const val = closes[i];
+                if (typeof val === 'number') {
+                  const dateStr = new Date(timestamps[i] * 1000).toISOString().split('T')[0];
+                  history[dateStr] = val;
+                }
+              }
+              return { history };
             }
           }
-          const result = { history };
-          setCachedMarketHistory(cacheKey, result);
-          return result;
+        } catch (yahooErr) {
+          console.warn(`Yahoo Finance history fallback failed for ${input.symbol}:`, yahooErr);
         }
-      }
-    } catch (yahooErr) {
-      console.warn(`Yahoo Finance history fallback failed for ${input.symbol}:`, yahooErr);
-    }
 
-    return { history: {} };
+        return { history: {} };
+      },
+      (val) => Object.keys(val.history || {}).length > 0
+    );
   }
 );

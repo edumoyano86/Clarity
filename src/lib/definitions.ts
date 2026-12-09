@@ -208,6 +208,7 @@ export type SharedSpace = {
   inviteCode: string;
   createdBy: string;
   members: SharedSpaceMember[];
+  memberUids?: string[];
   createdAt: number;
 };
 

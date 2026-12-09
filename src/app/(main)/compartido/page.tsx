@@ -116,7 +116,25 @@ export default function CompartidoPage() {
           if (spaceSnap.exists()) {
             const data = spaceSnap.data() as SharedSpace;
             setActiveSpace(data);
-            if (!paidByUid) setPaidByUid(user.uid);
+            setPaidByUid((prev) => prev || user.uid);
+            // Backfill memberUids y sharedSpaceInvites para espacios preexistentes
+            if (!Array.isArray(data.memberUids) || !data.memberUids.includes(user.uid)) {
+              const uids = Array.from(new Set([...(data.members || []).map((m) => m.uid), user.uid]));
+              void setDoc(spaceDocRef, { memberUids: uids }, { merge: true }).catch(() => undefined);
+            }
+            if (data.inviteCode) {
+              void setDoc(
+                doc(firestore, 'sharedSpaceInvites', data.inviteCode.toUpperCase()),
+                {
+                  spaceId: spaceSnap.id,
+                  inviteCode: data.inviteCode.toUpperCase(),
+                  name: data.name,
+                  createdBy: data.createdBy,
+                  createdAt: data.createdAt || Date.now(),
+                },
+                { merge: true }
+              ).catch(() => undefined);
+            }
           }
           setIsLoading(false);
         });
@@ -886,7 +904,7 @@ export default function CompartidoPage() {
             <CardContent>
               {expenses.length === 0 ? (
                 <div className="py-8 text-center text-muted-foreground text-xs">
-                  Aún no hay gastos registrados en este espacio. Haz clic en "Gasto Compartido" para agregar el primero.
+                  Aún no hay gastos registrados en este espacio. Haz clic en &ldquo;Gasto Compartido&rdquo; para agregar el primero.
                 </div>
               ) : (
                 <div className="divide-y text-sm">

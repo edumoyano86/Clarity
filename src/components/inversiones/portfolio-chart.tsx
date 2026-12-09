@@ -10,6 +10,8 @@ import { format } from 'date-fns';
 import { Button } from '../ui/button';
 import { PortfolioPeriod } from '@/app/(main)/inversiones/page';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
+import { useUserPreferences } from '@/context/user-preferences-context';
+import { formatMoney } from '@/lib/currency';
 
 
 interface PortfolioChartProps {
@@ -19,16 +21,20 @@ interface PortfolioChartProps {
     period: PortfolioPeriod;
     setPeriod: (period: PortfolioPeriod) => void;
     showInArs?: boolean;
+    dollarRate?: number;
 }
 
-const formatCurrency = (amount: number, showInArs?: boolean) => {
+const formatCurrency = (amount: number, showInArs?: boolean, dollarRate = 1450) => {
+    const safeRate = dollarRate > 0 ? dollarRate : 1450;
     if (showInArs) {
-        return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
+        return formatMoney(amount, 'ARS');
     }
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount / 1050);
+    return formatMoney(amount / safeRate, 'USD');
 };
 
-export function PortfolioChart({ chartData, totalValue, isLoading, period, setPeriod, showInArs }: PortfolioChartProps) {
+export function PortfolioChart({ chartData, totalValue, isLoading, period, setPeriod, showInArs, dollarRate }: PortfolioChartProps) {
+    const { dollarRate: preferredDollarRate } = useUserPreferences();
+    const effectiveDollarRate = dollarRate && dollarRate > 0 ? dollarRate : preferredDollarRate;
     const chartConfig = {
         value: {
             label: `Valor (${showInArs ? 'ARS' : 'USD'})`,
@@ -50,7 +56,7 @@ export function PortfolioChart({ chartData, totalValue, isLoading, period, setPe
                     <div>
                         <CardTitle>Evolución del Portafolio</CardTitle>
                         <CardDescription>
-                            Valor total del portafolio. Valor actual: {formatCurrency(totalValue, showInArs)}
+                            Valor total del portafolio. Valor actual: {formatCurrency(totalValue, showInArs, effectiveDollarRate)}
                         </CardDescription>
                     </div>
                     <div className="flex items-center gap-2">
@@ -104,12 +110,12 @@ export function PortfolioChart({ chartData, totalValue, isLoading, period, setPe
                                 tickLine={false}
                                 axisLine={false}
                                 tickMargin={8}
-                                tickFormatter={(value) => formatCurrency(value as number, showInArs)}
+                                tickFormatter={(value) => formatCurrency(value as number, showInArs, effectiveDollarRate)}
                                 width={80}
                             />
                             <Tooltip
                                 content={<ChartTooltipContent
-                                    formatter={(value) => formatCurrency(value as number, showInArs)}
+                                    formatter={(value) => formatCurrency(value as number, showInArs, effectiveDollarRate)}
                                     labelFormatter={(label) => {
                                         if (!label) return '';
                                         const date = new Date(Number(label));

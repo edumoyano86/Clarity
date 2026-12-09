@@ -1,0 +1,430 @@
+'use client';
+
+import {
+  collection,
+  deleteDoc,
+  doc,
+  type Firestore,
+  getDoc,
+  getDocs,
+  orderBy,
+  query,
+  setDoc,
+} from 'firebase/firestore';
+import type {
+  FeedItem,
+  FollowedCreator,
+  SpeedDialItem,
+  VaultPreferences,
+} from './types';
+
+export interface SentinelStorageContext {
+  uid?: string | null;
+  firestore?: Firestore | null;
+}
+
+export const DEFAULT_VAULT_PREFERENCES: VaultPreferences = {
+  provider: 'all',
+  orientation: 'Todo',
+  tags: [],
+  defaultDuration: 'all',
+};
+
+export const DEFAULT_SPEED_DIALS: SpeedDialItem[] = [
+  { id: 'vercel', name: 'Vercel', icon: '▲', url: 'https://vercel.com/dashboard', desc: 'Deployments & Analytics', color: 'from-zinc-800 to-zinc-900 border-zinc-700/60' },
+  { id: 'firebase', name: 'Firebase', icon: '🔥', url: 'https://console.firebase.google.com/', desc: 'Firestore & Auth', color: 'from-amber-950/60 to-zinc-900 border-amber-500/30' },
+  { id: 'github', name: 'GitHub', icon: '🐙', url: 'https://github.com', desc: 'Repositorios & Código', color: 'from-zinc-900 to-zinc-950 border-white/10' },
+  { id: 'chatgpt', name: 'ChatGPT', icon: '🤖', url: 'https://chatgpt.com', desc: 'Inteligencia Artificial', color: 'from-teal-950/50 to-zinc-900 border-teal-500/30' },
+  { id: 'gdrive', name: 'Google Drive', icon: '📁', url: 'https://drive.google.com', desc: 'Documentos en la nube', color: 'from-blue-950/50 to-zinc-900 border-blue-500/30' },
+  { id: 'youtube', name: 'YouTube', icon: '▶️', url: 'https://youtube.com', desc: 'Videos & Tutoriales', color: 'from-rose-950/50 to-zinc-900 border-rose-500/30' },
+];
+
+function scopedKey(base: string, uid?: string | null): string {
+  return uid ? `${base}:${uid}` : base;
+}
+
+function readLocalJson<T>(key: string): T | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalJson(key: string, value: unknown): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.warn('Error guardando en localStorage:', e);
+  }
+}
+
+function hashUrlToDocId(url: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < url.length; i++) {
+    const ch = url.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ ch, 0x85ebca6b);
+  }
+  return `item_${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+}
+
+export async function getSavedItems(ctx: SentinelStorageContext = {}): Promise<FeedItem[]> {
+  const key = scopedKey('sentinel_saved_items', ctx.uid);
+  const localScoped = readLocalJson<FeedItem[]>(key);
+  const legacyItems = !ctx.uid ? null : readLocalJson<FeedItem[]>('sentinel_saved_items');
+  const localItems = localScoped ?? (!ctx.uid ? readLocalJson<FeedItem[]>('sentinel_saved_items') : null) ?? [];
+
+  if (!ctx.firestore || !ctx.uid) {
+    return localItems;
+  }
+
+  try {
+    const colRef = collection(ctx.firestore, 'users', ctx.uid, 'sentinel_saved');
+    const q = query(colRef, orderBy('created_at', 'desc'));
+    const snap = await getDocs(q);
+    const cloudItems = snap.docs.map((d) => ({ ...(d.data() as FeedItem), id: d.id }));
+
+    if (cloudItems.length > 0) {
+      const localNotes = new Map(localItems.map((i) => [i.url || i.url_origen, i.notes]));
+      const merged = cloudItems.map((item) => ({
+        ...item,
+        notes: item.notes || localNotes.get(item.url || item.url_origen || '') || '',
+      }));
+      writeLocalJson(key, merged);
+      return merged;
+    }
+
+    // One-time migration if user already saved items locally before multi-user Firestore rollout
+    const migrationFlag = `sentinel_migrated_saved:${ctx.uid}`;
+    const alreadyMigrated =
+      typeof window !== 'undefined' && window.localStorage.getItem(migrationFlag) === '1';
+    const seedItems = localItems.length > 0 ? localItems : !alreadyMigrated && legacyItems ? legacyItems : [];
+
+    if (seedItems.length > 0 && !alreadyMigrated) {
+      await Promise.allSettled(
+        seedItems.slice(0, 50).map((it) => {
+          const itemUrl = it.url || it.url_origen;
+          if (!itemUrl) return Promise.resolve();
+          const docId = hashUrlToDocId(itemUrl);
+          return setDoc(
+            doc(ctx.firestore!, 'users', ctx.uid!, 'sentinel_saved', docId),
+            { ...it, id: docId, url: itemUrl },
+            { merge: true }
+          );
+        })
+      );
+      if (typeof window !== 'undefined') window.localStorage.setItem(migrationFlag, '1');
+      writeLocalJson(key, seedItems);
+      return seedItems;
+    }
+
+    return localItems;
+  } catch (err) {
+    console.warn('Error cargando savedItems desde Firestore, usando caché local:', err);
+    return localItems;
+  }
+}
+
+export async function saveItemToStorage(
+  item: FeedItem,
+  ctx: SentinelStorageContext = {}
+): Promise<FeedItem> {
+  const itemUrl = item.url || item.url_origen || '';
+  const docId = itemUrl ? hashUrlToDocId(itemUrl) : crypto.randomUUID();
+
+  const newRecord: FeedItem = {
+    id: docId,
+    title: item.title || 'Sin título',
+    url: itemUrl,
+    url_origen: itemUrl,
+    image_url: item.image_url || '',
+    category: item.category || 'General',
+    sub_category: item.sub_category || '',
+    tags: Array.isArray(item.tags) ? item.tags : [],
+    content_paragraphs: Array.isArray(item.content_paragraphs)
+      ? item.content_paragraphs.slice(0, 60)
+      : undefined,
+    notes: item.notes || '',
+    folder: item.folder?.trim() || 'General',
+    source_name: item.source_name || '',
+    embed_url: item.embed_url,
+    badge: item.badge ?? null,
+    duration_sec: item.duration_sec,
+    isSensitive: item.isSensitive,
+    created_at: new Date().toISOString(),
+  };
+
+  // Remove undefined fields for Firestore compatibility
+  const cleanRecord = JSON.parse(JSON.stringify(newRecord)) as FeedItem;
+
+  const key = scopedKey('sentinel_saved_items', ctx.uid);
+  const currentLocal = readLocalJson<FeedItem[]>(key) || [];
+  const exists = currentLocal.some((i) => (i.url || i.url_origen) === itemUrl);
+  if (!exists) {
+    writeLocalJson(key, [cleanRecord, ...currentLocal]);
+  }
+
+  if (ctx.firestore && ctx.uid && itemUrl) {
+    try {
+      await setDoc(
+        doc(ctx.firestore, 'users', ctx.uid, 'sentinel_saved', docId),
+        cleanRecord,
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Error sincronizando marcador en Firestore:', err);
+    }
+  }
+
+  return cleanRecord;
+}
+
+export async function updateSavedItemMetadata(
+  urlOrId: string,
+  patch: { notes?: string; folder?: string },
+  ctx: SentinelStorageContext = {}
+): Promise<FeedItem[]> {
+  const key = scopedKey('sentinel_saved_items', ctx.uid);
+  const currentLocal = readLocalJson<FeedItem[]>(key) || [];
+  let matchedUrl = urlOrId;
+
+  const cleanPatch: { notes?: string; folder?: string } = {};
+  if (patch.notes !== undefined) cleanPatch.notes = patch.notes;
+  if (patch.folder !== undefined) cleanPatch.folder = patch.folder.trim() || 'General';
+
+  const updated = currentLocal.map((item) => {
+    if (item.id === urlOrId || item.url === urlOrId || item.url_origen === urlOrId) {
+      matchedUrl = item.url || item.url_origen || urlOrId;
+      return { ...item, ...cleanPatch };
+    }
+    return item;
+  });
+  writeLocalJson(key, updated);
+
+  if (ctx.firestore && ctx.uid) {
+    try {
+      const targetDocId = urlOrId.startsWith('http')
+        ? hashUrlToDocId(urlOrId)
+        : matchedUrl.startsWith('http')
+          ? hashUrlToDocId(matchedUrl)
+          : urlOrId;
+      await setDoc(
+        doc(ctx.firestore, 'users', ctx.uid, 'sentinel_saved', targetDocId),
+        { ...cleanPatch, updated_at: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Error actualizando metadatos en Firestore:', err);
+    }
+  }
+
+  return updated;
+}
+
+export async function updateSavedItemNotes(
+  urlOrId: string,
+  newNotes: string,
+  ctx: SentinelStorageContext = {}
+): Promise<FeedItem[]> {
+  return updateSavedItemMetadata(urlOrId, { notes: newNotes }, ctx);
+}
+
+export async function deleteSavedItemFromStorage(
+  urlOrId: string,
+  ctx: SentinelStorageContext = {}
+): Promise<FeedItem[]> {
+  const key = scopedKey('sentinel_saved_items', ctx.uid);
+  const currentLocal = readLocalJson<FeedItem[]>(key) || [];
+  const targetItem = currentLocal.find(
+    (i) => i.id === urlOrId || i.url === urlOrId || i.url_origen === urlOrId
+  );
+  const filtered = currentLocal.filter(
+    (i) => i.id !== urlOrId && i.url !== urlOrId && i.url_origen !== urlOrId
+  );
+  writeLocalJson(key, filtered);
+
+  if (ctx.firestore && ctx.uid) {
+    try {
+      const idsToDelete = new Set<string>();
+      if (targetItem?.id) idsToDelete.add(targetItem.id);
+      if (urlOrId.startsWith('http')) idsToDelete.add(hashUrlToDocId(urlOrId));
+      else idsToDelete.add(urlOrId);
+      if (targetItem?.url?.startsWith('http')) {
+        idsToDelete.add(hashUrlToDocId(targetItem.url));
+      }
+      await Promise.allSettled(
+        Array.from(idsToDelete).map((id) =>
+          deleteDoc(doc(ctx.firestore!, 'users', ctx.uid!, 'sentinel_saved', id))
+        )
+      );
+    } catch (err) {
+      console.warn('Error eliminando marcador de Firestore:', err);
+    }
+  }
+
+  return filtered;
+}
+
+export function exportSavedItemsJson(uid?: string | null): void {
+  if (typeof window === 'undefined') return;
+  const items = readLocalJson<FeedItem[]>(scopedKey('sentinel_saved_items', uid)) || [];
+  const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(items, null, 2));
+  const downloadAnchor = document.createElement('a');
+  downloadAnchor.setAttribute('href', dataStr);
+  downloadAnchor.setAttribute(
+    'download',
+    `sentinel_coleccion_${new Date().toISOString().slice(0, 10)}.json`
+  );
+  document.body.appendChild(downloadAnchor);
+  downloadAnchor.click();
+  downloadAnchor.remove();
+}
+
+export interface SentinelUserSettings {
+  vaultPreferences: VaultPreferences;
+  speedDials: SpeedDialItem[];
+  followedCreators: FollowedCreator[];
+}
+
+export function sanitizeVaultPreferences(
+  prefs?: Partial<VaultPreferences> | null
+): VaultPreferences {
+  const rawProvider = String(prefs?.provider || 'all').toLowerCase();
+  const provider: VaultPreferences['provider'] =
+    rawProvider === 'eporner'
+      ? 'youjizz'
+      : rawProvider === 'xvideos' ||
+          rawProvider === 'xhamster' ||
+          rawProvider === 'redtube' ||
+          rawProvider === 'youjizz' ||
+          rawProvider === 'pornhub'
+        ? rawProvider
+        : 'all';
+  return {
+    provider,
+    orientation: prefs?.orientation || 'Todo',
+    tags: Array.isArray(prefs?.tags) ? prefs.tags : [],
+    defaultDuration: prefs?.defaultDuration || 'all',
+    updated_at: prefs?.updated_at,
+  };
+}
+
+export async function loadSentinelUserSettings(
+  ctx: SentinelStorageContext = {}
+): Promise<SentinelUserSettings> {
+  const prefKey = scopedKey('sentinel_vault_preferences', ctx.uid);
+  const dialKey = scopedKey('sentinel_speed_dials', ctx.uid);
+  const followKey = scopedKey('sentinel_followed_creators', ctx.uid);
+
+  const localPrefs = sanitizeVaultPreferences(
+    readLocalJson<VaultPreferences>(prefKey) ??
+      (!ctx.uid ? readLocalJson<VaultPreferences>('sentinel_vault_preferences') : null) ??
+      DEFAULT_VAULT_PREFERENCES
+  );
+  const localDials =
+    readLocalJson<SpeedDialItem[]>(dialKey) ??
+    (!ctx.uid ? readLocalJson<SpeedDialItem[]>('sentinel_speed_dials') : null) ??
+    DEFAULT_SPEED_DIALS;
+  const localFollows =
+    readLocalJson<FollowedCreator[]>(followKey) ??
+    (!ctx.uid ? readLocalJson<FollowedCreator[]>('sentinel_followed_creators') : null) ??
+    [];
+
+  if (!ctx.firestore || !ctx.uid) {
+    return {
+      vaultPreferences: localPrefs,
+      speedDials: localDials,
+      followedCreators: localFollows,
+    };
+  }
+
+  try {
+    const docRef = doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'preferences');
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const data = snap.data() as Partial<SentinelUserSettings>;
+      const vaultPreferences = sanitizeVaultPreferences(data.vaultPreferences || localPrefs);
+      const speedDials = Array.isArray(data.speedDials) ? data.speedDials : localDials;
+      const followedCreators = Array.isArray(data.followedCreators)
+        ? data.followedCreators
+        : localFollows;
+      writeLocalJson(prefKey, vaultPreferences);
+      writeLocalJson(dialKey, speedDials);
+      writeLocalJson(followKey, followedCreators);
+      return { vaultPreferences, speedDials, followedCreators };
+    }
+  } catch (err) {
+    console.warn('Error leyendo preferencias de Sentinel en Firestore:', err);
+  }
+
+  return {
+    vaultPreferences: localPrefs,
+    speedDials: localDials,
+    followedCreators: localFollows,
+  };
+}
+
+export async function saveVaultPreferences(
+  prefs: VaultPreferences,
+  ctx: SentinelStorageContext = {}
+): Promise<void> {
+  const payload: VaultPreferences = {
+    ...prefs,
+    updated_at: new Date().toISOString(),
+  };
+  writeLocalJson(scopedKey('sentinel_vault_preferences', ctx.uid), payload);
+
+  if (ctx.firestore && ctx.uid) {
+    try {
+      await setDoc(
+        doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'preferences'),
+        { vaultPreferences: payload, updated_at: payload.updated_at },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Error guardando preferencias de Bóveda en Firestore:', err);
+    }
+  }
+}
+
+export async function saveSpeedDials(
+  dials: SpeedDialItem[],
+  ctx: SentinelStorageContext = {}
+): Promise<void> {
+  writeLocalJson(scopedKey('sentinel_speed_dials', ctx.uid), dials);
+  if (ctx.firestore && ctx.uid) {
+    try {
+      await setDoc(
+        doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'preferences'),
+        { speedDials: dials, updated_at: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Error guardando Speed Dials en Firestore:', err);
+    }
+  }
+}
+
+export async function saveFollowedCreators(
+  creators: FollowedCreator[],
+  ctx: SentinelStorageContext = {}
+): Promise<void> {
+  const cleanCreators = JSON.parse(JSON.stringify(creators)) as FollowedCreator[];
+  writeLocalJson(scopedKey('sentinel_followed_creators', ctx.uid), cleanCreators);
+  if (ctx.firestore && ctx.uid) {
+    try {
+      await setDoc(
+        doc(ctx.firestore, 'users', ctx.uid, 'sentinel', 'preferences'),
+        { followedCreators: cleanCreators, updated_at: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Error guardando canales seguidos en Firestore:', err);
+    }
+  }
+}

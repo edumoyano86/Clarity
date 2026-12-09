@@ -617,7 +617,7 @@ export function WishlistManager({ items, userId, categories = [] }: WishlistMana
             <AlertDialogTitle>¿Eliminar este deseo de la lista?</AlertDialogTitle>
             <AlertDialogDescription>
               Esta acción no se puede deshacer. Se eliminará permanentemente{' '}
-              <span className="font-semibold text-foreground">"{itemToDelete?.title}"</span>.
+              <span className="font-semibold text-foreground">&ldquo;{itemToDelete?.title}&rdquo;</span>.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -639,7 +639,7 @@ export function WishlistManager({ items, userId, categories = [] }: WishlistMana
             </DialogTitle>
             <DialogDescription>
               Acabas de tachar como cumplido{' '}
-              <span className="font-semibold text-foreground">"{itemToConvert?.title}"</span>. ¿Quieres
+              <span className="font-semibold text-foreground">&ldquo;{itemToConvert?.title}&rdquo;</span>. ¿Quieres
               guardar automáticamente un gasto de{' '}
               <span className="font-semibold text-foreground">
                 {itemToConvert ? formatCurrency(itemToConvert.estimatedPrice) : '$0'}

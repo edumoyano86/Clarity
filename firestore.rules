@@ -1,8 +1,63 @@
 rules_version = '2';
+
+// ============================================================================
+// Clarity — Cloud Firestore Security Rules (Prototype / Production Hardening)
+// ============================================================================
+//
+// ASSUMED DATA MODELS:
+//
+// 1. marketPrices/{assetId}
+//    - Server-written (Admin SDK) market quote cache.
+//    - Readable by any signed-in user; client writes denied.
+//
+// 2. sentinelCache/{cacheKey}
+//    - Server-only (Admin SDK) L2 persistent cache for Sentinel feeds/vault.
+//    - All client reads and writes denied.
+//
+// 3. sharedSpaceInvites/{inviteCode}
+//    - Exact-lookup invite directory mapping invite codes -> sharedSpaces.
+//    - Fields: spaceId (string), inviteCode (string == docId), name (string),
+//      createdBy (string uid), createdAt (number).
+//    - Exact `get` allowed for signed-in users; `list` denied to block scraping.
+//
+// 4. sharedSpaces/{spaceId}
+//    - Shared household / group finance spaces.
+//    - Fields: id (string == spaceId), name (string), inviteCode (string),
+//      createdBy (string uid), members (list of member maps, 1..50),
+//      memberUids (list of uid strings, 1..50; may be absent on legacy docs),
+//      createdAt (number), optional lastJoinInviteCode (string).
+//    - Readable/deletable only by members (or creator); joinable by signed-in
+//      non-members presenting matching lastJoinInviteCode and adding only self.
+//    - Subcollections:
+//      * expenses/{expenseId}: shared expenses (positive totalAmount, matching
+//        spaceId, splitType in ['equal', 'custom'], splits list).
+//      * contributions/{contribUserId}: per-member monthly pool contributions
+//        (amount >= 0, optional updatedAt number); writable only by self-member.
+//
+// 5. users/{userId}
+//    - Private per-user profile & settings (`get`, `create`, `update`, `delete`
+//      restricted to owner `userId`; `list` denied).
+//    - Subcollections (all owner-only `request.auth.uid == userId`):
+//      * transactions/{transactionId}: validated type, amount >= 0, description,
+//        date, optional userId == userId, nullable categoryId/accountId/walletId,
+//        optional bot metadata (createdAt, source).
+//      * accounts/{accountId}: validated name, amount >= 0, status, dueDate,
+//        paidAmount.
+//      * userSpaces/{spaceId}: membership pointer (spaceId, name, joinedAt).
+//      * sentinel_saved/{itemId}: saved Sentinel items & notes.
+//      * sentinel/{docId}: Sentinel user preferences & speed dials.
+//      * Other depth-2 personal finance subcollections (expenseCategories,
+//        investments, wishlist, savingsGoals, recurringTransactions, notes,
+//        appointments, wallets, connectedInstitutions, etc.) restricted to owner.
+// ============================================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper Functions
+    // ------------------------------------------------------------------------
+    // Core Auth & Ownership Helpers
+    // ------------------------------------------------------------------------
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -11,48 +66,447 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isValidAmount(amount) {
-      return amount is number && amount >= 0;
+    // ------------------------------------------------------------------------
+    // Generic Type, Bounds & Immutability Helpers
+    // ------------------------------------------------------------------------
+
+    function isNonNegativeNumber(val) {
+      return val is number && val >= 0;
     }
 
-    // Top-level market prices cache (readable by signed in users, writable only by server)
+    function isPositiveNumber(val) {
+      return val is number && val > 0;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data)
+        || (data[field] is string
+            && data[field].size() >= minLen
+            && data[field].size() <= maxLen);
+    }
+
+    function isNullableOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] is number;
+    }
+
+    function isNullableOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isNullableOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isOptionalList(data, field, maxSize) {
+      return !(field in data)
+        || (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function hasOnlyAllowedFields(data, allowedFields) {
+      return data.keys().hasOnly(allowedFields);
+    }
+
+    function hasRequiredFields(data, requiredFields) {
+      return data.keys().hasAll(requiredFields);
+    }
+
+    function isFieldUnchanged(field) {
+      return (field in resource.data)
+        && (field in request.resource.data)
+        && request.resource.data[field] == resource.data[field];
+    }
+
+    function isFieldUnchangedIfPresent(field) {
+      return !(field in resource.data)
+        || ((field in request.resource.data)
+            && request.resource.data[field] == resource.data[field]);
+    }
+
+    // ------------------------------------------------------------------------
+    // Shared Spaces Membership Helpers
+    // ------------------------------------------------------------------------
+
+    // Supports both current spaces (memberUids list) and legacy spaces
+    // created before memberUids backfill.
+    function isSpaceMember(data) {
+      return isSignedIn() && (
+        (('memberUids' in data)
+          && data.memberUids is list
+          && (request.auth.uid in data.memberUids))
+        || (('createdBy' in data) && data.createdBy == request.auth.uid)
+      );
+    }
+
+    function isParentSpaceMember(spaceId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/sharedSpaces/$(spaceId))
+        && isSpaceMember(
+          get(/databases/$(database)/documents/sharedSpaces/$(spaceId)).data
+        );
+    }
+
+    // ------------------------------------------------------------------------
+    // Domain Validators
+    // ------------------------------------------------------------------------
+
+    function isValidSharedSpaceInvite(data, inviteCode) {
+      return hasOnlyAllowedFields(data, [
+          'spaceId', 'inviteCode', 'name', 'createdBy', 'createdAt'
+        ])
+        && hasRequiredFields(data, [
+          'spaceId', 'inviteCode', 'name', 'createdBy', 'createdAt'
+        ])
+        && isBoundedString(data.spaceId, 1, 128)
+        && data.inviteCode is string
+        && data.inviteCode == inviteCode
+        && data.inviteCode.size() >= 4
+        && data.inviteCode.size() <= 32
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.createdBy, 1, 128)
+        && isNonNegativeNumber(data.createdAt);
+    }
+
+    function isValidSharedSpace(data, spaceId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'name', 'inviteCode', 'createdBy',
+          'members', 'memberUids', 'createdAt', 'lastJoinInviteCode'
+        ])
+        && hasRequiredFields(data, [
+          'id', 'name', 'inviteCode', 'createdBy', 'members', 'createdAt'
+        ])
+        && data.id is string && data.id == spaceId
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.inviteCode, 4, 32)
+        && isBoundedString(data.createdBy, 1, 128)
+        && data.members is list
+        && data.members.size() >= 1
+        && data.members.size() <= 50
+        && (!('memberUids' in data)
+            || (data.memberUids is list
+                && data.memberUids.size() >= 1
+                && data.memberUids.size() <= 50))
+        && isNonNegativeNumber(data.createdAt)
+        && isOptionalString(data, 'lastJoinInviteCode', 1, 32);
+    }
+
+    function canJoinSpaceWithInvite() {
+      return isSignedIn()
+        && ('memberUids' in resource.data)
+        && resource.data.memberUids is list
+        && !(request.auth.uid in resource.data.memberUids)
+        && ('memberUids' in request.resource.data)
+        && request.resource.data.memberUids is list
+        && (request.auth.uid in request.resource.data.memberUids)
+        && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+        && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
+        && ('members' in resource.data)
+        && resource.data.members is list
+        && request.resource.data.members.hasAll(resource.data.members)
+        && request.resource.data.members.size() == resource.data.members.size() + 1
+        && isFieldUnchanged('createdBy')
+        && isFieldUnchanged('inviteCode')
+        && isFieldUnchanged('name')
+        && isFieldUnchanged('id')
+        && isFieldUnchanged('createdAt')
+        && ('lastJoinInviteCode' in request.resource.data)
+        && request.resource.data.lastJoinInviteCode == resource.data.inviteCode
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'members', 'memberUids', 'lastJoinInviteCode'
+        ]);
+    }
+
+    function isValidSharedExpense(data, spaceId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'spaceId', 'description', 'totalAmount',
+          'paidByUid', 'paidByName', 'splitType', 'splits',
+          'date', 'categoryId'
+        ])
+        && hasRequiredFields(data, [
+          'spaceId', 'description', 'totalAmount',
+          'paidByUid', 'paidByName', 'splitType', 'splits', 'date'
+        ])
+        && isOptionalString(data, 'id', 1, 128)
+        && data.spaceId is string && data.spaceId == spaceId
+        && isBoundedString(data.description, 1, 500)
+        && isPositiveNumber(data.totalAmount)
+        && isBoundedString(data.paidByUid, 1, 128)
+        && isBoundedString(data.paidByName, 1, 120)
+        && data.splitType in ['equal', 'custom']
+        && data.splits is list
+        && data.splits.size() >= 1
+        && data.splits.size() <= 50
+        && isNonNegativeNumber(data.date)
+        && isNullableOptionalString(data, 'categoryId', 128);
+    }
+
+    function isValidSpaceContribution(data) {
+      return hasOnlyAllowedFields(data, ['amount', 'updatedAt'])
+        && hasRequiredFields(data, ['amount'])
+        && isNonNegativeNumber(data.amount)
+        && isOptionalNumber(data, 'updatedAt');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().size() <= 25
+        && !data.keys().hasAny([
+          'role', 'roles', 'isAdmin', 'admin', 'permissions', 'customClaims'
+        ])
+        && (!('id' in data) || (data.id is string && data.id == userId))
+        && isNullableOptionalString(data, 'email', 254)
+        && isNullableOptionalString(data, 'registrationDate', 64)
+        && isNullableOptionalString(data, 'displayName', 120)
+        && isNullableOptionalString(data, 'preferredCurrency', 16)
+        && isNullableOptionalString(data, 'dollarType', 32)
+        && isNullableOptionalString(data, 'photoURL', 400000)
+        && isOptionalBool(data, 'isAdultVerified')
+        && isOptionalBool(data, 'isVaultLocked')
+        && isOptionalBool(data, 'sentinelPrivacyBlur')
+        && isOptionalNumber(data, 'updatedAt');
+    }
+
+    function isValidTransaction(data, userId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'type', 'amount', 'description', 'date',
+          'categoryId', 'accountId', 'walletId', 'userId',
+          'createdAt', 'source', 'externalId', 'institutionId',
+          'currency', 'updatedAt', 'notes'
+        ])
+        && hasRequiredFields(data, ['type', 'amount', 'description', 'date'])
+        && isOptionalString(data, 'id', 1, 128)
+        && data.type in ['ingreso', 'gasto', 'pago']
+        && isNonNegativeNumber(data.amount)
+        && isBoundedString(data.description, 1, 500)
+        && data.date is number
+        && isNullableOptionalString(data, 'categoryId', 128)
+        && isNullableOptionalString(data, 'accountId', 128)
+        && isNullableOptionalString(data, 'walletId', 128)
+        && (!('userId' in data) || (data.userId is string && data.userId == userId))
+        && isOptionalNumber(data, 'createdAt')
+        && isNullableOptionalString(data, 'source', 64)
+        && isNullableOptionalString(data, 'externalId', 128)
+        && isNullableOptionalString(data, 'institutionId', 128)
+        && isNullableOptionalString(data, 'currency', 16)
+        && isOptionalNumber(data, 'updatedAt')
+        && isNullableOptionalString(data, 'notes', 1000);
+    }
+
+    function isValidAccount(data, userId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'name', 'amount', 'dueDate', 'status', 'paidAmount',
+          'userId', 'categoryId', 'createdAt', 'updatedAt', 'notes'
+        ])
+        && hasRequiredFields(data, ['name', 'amount', 'status'])
+        && isOptionalString(data, 'id', 1, 128)
+        && isBoundedString(data.name, 1, 200)
+        && isNonNegativeNumber(data.amount)
+        && isOptionalNumber(data, 'dueDate')
+        && data.status in ['pendiente', 'pagada']
+        && (!('paidAmount' in data) || isNonNegativeNumber(data.paidAmount))
+        && (!('userId' in data) || (data.userId is string && data.userId == userId))
+        && isNullableOptionalString(data, 'categoryId', 128)
+        && isOptionalNumber(data, 'createdAt')
+        && isOptionalNumber(data, 'updatedAt')
+        && isNullableOptionalString(data, 'notes', 1000);
+    }
+
+    function isValidUserSpace(data, spaceId) {
+      return hasOnlyAllowedFields(data, ['spaceId', 'name', 'joinedAt'])
+        && hasRequiredFields(data, ['spaceId', 'name', 'joinedAt'])
+        && data.spaceId is string && data.spaceId == spaceId
+        && isBoundedString(data.name, 1, 120)
+        && isNonNegativeNumber(data.joinedAt);
+    }
+
+    function isValidSentinelSavedItem(data) {
+      return data.keys().size() <= 40
+        && isNullableOptionalString(data, 'id', 256)
+        && isNullableOptionalString(data, 'title', 500)
+        && isNullableOptionalString(data, 'url', 2048)
+        && isNullableOptionalString(data, 'url_origen', 2048)
+        && isNullableOptionalString(data, 'embed_url', 2048)
+        && isNullableOptionalString(data, 'image_url', 4096)
+        && isNullableOptionalString(data, 'category', 120)
+        && isNullableOptionalString(data, 'sub_category', 120)
+        && isNullableOptionalString(data, 'source_name', 120)
+        && isNullableOptionalString(data, 'badge', 120)
+        && isNullableOptionalString(data, 'notes', 20000)
+        && isNullableOptionalString(data, 'folder', 120)
+        && isNullableOptionalString(data, 'created_at', 64)
+        && isNullableOptionalString(data, 'updated_at', 64)
+        && isOptionalList(data, 'tags', 50)
+        && isOptionalList(data, 'content_paragraphs', 100)
+        && isNullableOptionalNumber(data, 'duration_sec')
+        && isNullableOptionalBool(data, 'isSensitive');
+    }
+
+    function isValidSentinelDoc(data) {
+      return data.keys().size() <= 20
+        && (!('vaultPreferences' in data) || data.vaultPreferences is map)
+        && isOptionalList(data, 'speedDials', 100)
+        && isOptionalList(data, 'followedCreators', 200)
+        && isNullableOptionalString(data, 'updated_at', 64);
+    }
+
+    // ------------------------------------------------------------------------
+    // Collection Rules
+    // ------------------------------------------------------------------------
+
+    // 1. Top-level market prices cache (Admin SDK writable only)
     match /marketPrices/{assetId} {
       allow read: if isSignedIn();
       allow write: if false;
     }
 
-    // Shared Spaces (Fase 7: Finanzas Compartidas & Hogar)
+    // 2. Server-only L2 persistent cache for Sentinel Hub (Admin SDK only)
+    match /sentinelCache/{cacheKey} {
+      allow read, write: if false;
+    }
+
+    // 3. Exact-lookup invite directory for Shared Spaces (no enumeration)
+    match /sharedSpaceInvites/{inviteCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidSharedSpaceInvite(request.resource.data, inviteCode)
+        && request.resource.data.createdBy == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && isValidSharedSpaceInvite(request.resource.data, inviteCode)
+        && isFieldUnchanged('createdBy')
+        && isFieldUnchanged('spaceId')
+        && isFieldUnchanged('inviteCode')
+        && (resource.data.createdBy == request.auth.uid
+            || isParentSpaceMember(resource.data.spaceId));
+
+      allow delete: if isSignedIn()
+        && resource.data.createdBy == request.auth.uid;
+    }
+
+    // 4. Shared Spaces (strict membership + invite-code join)
     match /sharedSpaces/{spaceId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSpaceMember(resource.data);
+
+      allow create: if isSignedIn()
+        && isValidSharedSpace(request.resource.data, spaceId)
+        && request.resource.data.createdBy == request.auth.uid
+        && ('memberUids' in request.resource.data)
+        && (request.auth.uid in request.resource.data.memberUids);
+
+      allow update: if isValidSharedSpace(request.resource.data, spaceId)
+        && (
+          (isSpaceMember(resource.data)
+            && isFieldUnchanged('createdBy')
+            && isFieldUnchanged('inviteCode')
+            && isFieldUnchangedIfPresent('id')
+            && isFieldUnchangedIfPresent('createdAt'))
+          || canJoinSpaceWithInvite()
+        );
+
+      allow delete: if isSignedIn()
+        && resource.data.createdBy == request.auth.uid;
 
       match /expenses/{expenseId} {
-        allow read, write: if isSignedIn();
+        allow read, delete: if isParentSpaceMember(spaceId);
+        allow create: if isParentSpaceMember(spaceId)
+          && isValidSharedExpense(request.resource.data, spaceId);
+        allow update: if isParentSpaceMember(spaceId)
+          && isValidSharedExpense(request.resource.data, spaceId)
+          && isFieldUnchanged('spaceId')
+          && isFieldUnchangedIfPresent('id');
+      }
+
+      match /contributions/{contribUserId} {
+        allow read: if isParentSpaceMember(spaceId);
+        allow create, update: if isOwner(contribUserId)
+          && isParentSpaceMember(spaceId)
+          && isValidSpaceContribution(request.resource.data);
+        allow delete: if isOwner(contribUserId)
+          && isParentSpaceMember(spaceId);
       }
     }
 
-    // User Directory and Subcollections
+    // 5. User Directory & Private Subcollections
     match /users/{userId} {
-      allow get: if isOwner(userId);
-      allow create: if isOwner(userId);
-      allow update, delete: if isOwner(userId);
+      allow get, delete: if isOwner(userId);
       allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && isFieldUnchangedIfPresent('id');
 
-      // Transactions collection: ensure amounts are valid positive numbers
       match /transactions/{transactionId} {
         allow read, delete: if isOwner(userId);
-        allow create, update: if isOwner(userId) && isValidAmount(request.resource.data.amount);
+        allow create: if isOwner(userId)
+          && isValidTransaction(request.resource.data, userId);
+        allow update: if isOwner(userId)
+          && isValidTransaction(request.resource.data, userId)
+          && isFieldUnchangedIfPresent('userId');
       }
 
-      // Accounts / Debts collection
       match /accounts/{accountId} {
         allow read, delete: if isOwner(userId);
-        allow create, update: if isOwner(userId) && isValidAmount(request.resource.data.amount);
+        allow create: if isOwner(userId)
+          && isValidAccount(request.resource.data, userId);
+        allow update: if isOwner(userId)
+          && isValidAccount(request.resource.data, userId)
+          && isFieldUnchangedIfPresent('userId');
       }
 
-      // All other user-specific subcollections
-      match /{path=**} {
-        allow read, write: if isOwner(userId);
+      match /userSpaces/{spaceId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidUserSpace(request.resource.data, spaceId);
       }
+
+      match /sentinel_saved/{itemId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidSentinelSavedItem(request.resource.data);
+      }
+
+      match /sentinel/{docId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidSentinelDoc(request.resource.data);
+      }
+
+      // All other depth-2 personal subcollections (expenseCategories, investments,
+      // wishlist, savingsGoals, recurringTransactions, notes, appointments,
+      // wallets, connectedInstitutions, etc.) without bypassing validated ones.
+      match /{subcollection}/{docId} {
+        allow read, delete: if isOwner(userId)
+          && !(subcollection in [
+            'transactions', 'accounts', 'userSpaces',
+            'sentinel_saved', 'sentinel'
+          ]);
+        allow create, update: if isOwner(userId)
+          && !(subcollection in [
+            'transactions', 'accounts', 'userSpaces',
+            'sentinel_saved', 'sentinel'
+          ])
+          && request.resource.data.keys().size() <= 50;
+      }
+    }
+
+    // Default deny for any unmatched path
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

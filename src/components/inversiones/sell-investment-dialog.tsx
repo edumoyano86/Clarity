@@ -153,7 +153,7 @@ export function SellInvestmentDialog({
                 <DialogHeader>
                     <DialogTitle>Vender {investment.name} ({investment.symbol})</DialogTitle>
                     <DialogDescription>
-                        Cantidad disponible: {formatNumber(investment.amount)}. Precio actual: {currentPrice !== undefined ? formatCurrency(currentPrice, showInArs) : 'Cargando...'}
+                        Cantidad disponible: {formatNumber(investment.amount)}. Precio actual: {currentPrice !== undefined ? formatCurrency(currentPrice, showInArs, dollarRate) : 'Cargando...'}
                     </DialogDescription>
                 </DialogHeader>
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">

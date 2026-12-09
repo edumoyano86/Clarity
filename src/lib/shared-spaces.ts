@@ -1,15 +1,13 @@
 import { SharedSpace, SharedExpense, CrossBalance, SharedSpaceMember } from './definitions';
 import {
   Firestore,
+  arrayUnion,
   collection,
   doc,
   getDocs,
   getDoc,
   setDoc,
   updateDoc,
-  query,
-  where,
-  addDoc,
 } from 'firebase/firestore';
 
 /**
@@ -37,7 +35,7 @@ export async function createSharedSpace(
     email: user.email || '',
     displayName: user.displayName || user.email?.split('@')[0] || 'Usuario',
     role: 'admin',
-    avatarUrl: user.photoURL || undefined,
+    ...(user.photoURL ? { avatarUrl: user.photoURL } : {}),
   };
 
   const newSpace: SharedSpace = {
@@ -46,10 +44,20 @@ export async function createSharedSpace(
     inviteCode,
     createdBy: user.uid,
     members: [newMember],
+    memberUids: [user.uid],
     createdAt: Date.now(),
   };
 
   await setDoc(spaceDocRef, newSpace);
+
+  // Registro de invitación por código exacto para permitir unirse sin listar todos los espacios
+  await setDoc(doc(firestore, 'sharedSpaceInvites', inviteCode), {
+    spaceId: spaceDocRef.id,
+    inviteCode,
+    name: newSpace.name,
+    createdBy: user.uid,
+    createdAt: newSpace.createdAt,
+  });
 
   // Vincular referencia en el perfil del usuario
   await setDoc(
@@ -69,41 +77,55 @@ export async function joinSharedSpaceWithCode(
   inviteCode: string
 ): Promise<SharedSpace> {
   const cleanCode = inviteCode.trim().toUpperCase();
-  const spacesCol = collection(firestore, 'sharedSpaces');
-  const q = query(spacesCol, where('inviteCode', '==', cleanCode));
-  const querySnap = await getDocs(q);
+  if (!cleanCode) {
+    throw new Error('Ingresa un código de invitación válido.');
+  }
 
-  if (querySnap.empty) {
+  const inviteSnap = await getDoc(doc(firestore, 'sharedSpaceInvites', cleanCode));
+  if (!inviteSnap.exists()) {
     throw new Error('Código de invitación inválido o no encontrado.');
   }
 
-  const spaceDoc = querySnap.docs[0];
-  const spaceData = spaceDoc.data() as SharedSpace;
-
-  // Verificar si ya es miembro
-  const alreadyMember = spaceData.members.some((m) => m.uid === user.uid);
-  if (alreadyMember) {
-    return spaceData;
+  const inviteData = inviteSnap.data() as { spaceId?: string; name?: string };
+  if (!inviteData?.spaceId) {
+    throw new Error('La invitación está incompleta o expirada.');
   }
 
+  const spaceDocRef = doc(firestore, 'sharedSpaces', inviteData.spaceId);
   const newMember: SharedSpaceMember = {
     uid: user.uid,
     email: user.email || '',
     displayName: user.displayName || user.email?.split('@')[0] || 'Usuario',
     role: 'member',
-    avatarUrl: user.photoURL || undefined,
+    ...(user.photoURL ? { avatarUrl: user.photoURL } : {}),
   };
 
-  const updatedMembers = [...spaceData.members, newMember];
-  await updateDoc(spaceDoc.ref, { members: updatedMembers });
+  await updateDoc(spaceDocRef, {
+    members: arrayUnion(newMember),
+    memberUids: arrayUnion(user.uid),
+    lastJoinInviteCode: cleanCode,
+  });
+
+  const joinedSnap = await getDoc(spaceDocRef);
+  const spaceData = joinedSnap.exists()
+    ? (joinedSnap.data() as SharedSpace)
+    : ({
+        id: inviteData.spaceId,
+        name: inviteData.name || 'Espacio Compartido',
+        inviteCode: cleanCode,
+        createdBy: '',
+        members: [newMember],
+        memberUids: [user.uid],
+        createdAt: Date.now(),
+      } satisfies SharedSpace);
 
   // Guardar en el usuario
   await setDoc(
-    doc(firestore, 'users', user.uid, 'userSpaces', spaceDoc.id),
-    { spaceId: spaceDoc.id, name: spaceData.name, joinedAt: Date.now() }
+    doc(firestore, 'users', user.uid, 'userSpaces', inviteData.spaceId),
+    { spaceId: inviteData.spaceId, name: spaceData.name, joinedAt: Date.now() }
   );
 
-  return { ...spaceData, members: updatedMembers };
+  return spaceData;
 }
 
 /**

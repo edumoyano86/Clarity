@@ -15,12 +15,13 @@ import { deleteDoc, doc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { PortfolioChart } from './portfolio-chart';
 import { Label } from '../ui/label';
-import { Switch } from '../ui/switch';
 import { SellInvestmentDialog } from './sell-investment-dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { PortfolioPeriod } from '@/app/(main)/inversiones/page';
 import { Input } from '../ui/input';
 import { updateDoc } from 'firebase/firestore';
+import { useUserPreferences } from '@/context/user-preferences-context';
+import { formatMoney, getAssetNativeCurrency, type PortfolioCurrencyMode } from '@/lib/currency';
 
 
 interface InvestmentsManagerProps {
@@ -34,8 +35,6 @@ interface InvestmentsManagerProps {
     period: PortfolioPeriod;
     setPeriod: (period: PortfolioPeriod) => void;
 }
-
-import { fetchDollarRate } from '@/lib/dollar-rate';
 
 export function InvestmentsManager({ 
     investments, 
@@ -58,29 +57,14 @@ export function InvestmentsManager({
     const [investmentToAdjust, setInvestmentToAdjust] = useState<Investment | null>(null);
     const [adjustAmount, setAdjustAmount] = useState('');
     const [isAdjusting, setIsAdjusting] = useState(false);
-    const [showInArs, setShowInArs] = useState(false);
-    const [dollarRate, setDollarRate] = useState<number>(1450);
+    const [currencyMode, setCurrencyMode] = useState<PortfolioCurrencyMode>('native');
+
+    const { dollarRate, dollarLabel, preferredCurrency, formatNativeAsset } = useUserPreferences();
+    const chartShowInArs =
+        currencyMode === 'native' ? preferredCurrency !== 'USD' : currencyMode === 'ARS';
 
     const firestore = useFirestore();
     const { toast } = useToast();
-
-    useEffect(() => {
-        let isMounted = true;
-        fetchDollarRate().then((rate) => {
-            if (isMounted && rate > 0) {
-                setDollarRate(rate);
-            }
-        });
-        return () => { isMounted = false; };
-    }, []);
-
-    const formatCurrency = (amount: number) => {
-        if (isNaN(amount)) amount = 0;
-        if (showInArs) {
-            return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
-        }
-        return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount / dollarRate);
-    };
 
     const handleOpenForm = (investment?: Investment) => {
         setSelectedInvestment(investment);
@@ -186,17 +170,21 @@ export function InvestmentsManager({
 
     const renderPortfolioRow = (investment: Investment) => {
         if (investment.assetType === 'fund') {
+            const fundVal = formatNativeAsset(investment.amount, investment, currencyMode);
             return (
                 <TableRow key={investment.id}>
                     <TableCell>
                         <div className='font-medium'>{investment.name}</div>
-                        <div className='text-sm text-muted-foreground'>Fondo / Manual</div>
+                        <div className='text-sm text-muted-foreground'>Fondo / Manual (ARS)</div>
                     </TableCell>
                     <TableCell>-</TableCell>
                     <TableCell>-</TableCell>
                     <TableCell>-</TableCell>
                     <TableCell>
-                        {formatCurrency(investment.amount)}
+                        <div>{fundVal.primary}</div>
+                        {fundVal.secondary && (
+                            <div className='text-[11px] text-muted-foreground'>≈ {fundVal.secondary}</div>
+                        )}
                     </TableCell>
                     <TableCell>
                         <span className="text-muted-foreground">N/A</span>
@@ -273,6 +261,18 @@ export function InvestmentsManager({
         
         const pnl = (currentValue !== null && purchaseValue !== null) ? currentValue - purchaseValue : null;
         const pnlPercent = (pnl !== null && purchaseValue !== null && purchaseValue > 0) ? (pnl / purchaseValue) * 100 : null;
+        const nativeCur = getAssetNativeCurrency(investment);
+        const pPriceFmt = purchasePrice !== undefined ? formatNativeAsset(purchasePrice, investment, currencyMode) : null;
+        const pValFmt = purchaseValue !== null ? formatNativeAsset(purchaseValue, investment, currencyMode) : null;
+        const cValFmt = currentValue !== null ? formatNativeAsset(currentValue, investment, currencyMode) : null;
+        const pnlFormatted = pnl !== null
+            ? formatMoney(
+                currencyMode === 'USD' || (currencyMode === 'native' && nativeCur === 'USD')
+                    ? pnl / (dollarRate > 0 ? dollarRate : 1450)
+                    : pnl,
+                currencyMode === 'ARS' ? 'ARS' : currencyMode === 'USD' ? 'USD' : nativeCur
+              )
+            : null;
 
         return (
             <TableRow key={investment.id}>
@@ -280,21 +280,28 @@ export function InvestmentsManager({
                     <div className='font-medium'>{investment.name}</div>
                     <div className='text-sm text-muted-foreground'>
                         {investment.symbol}
-                        {investment.ratio && investment.ratio > 1 ? ` (Ratio ${investment.ratio}:1)` : ''}
+                        {investment.ratio && investment.ratio > 1 ? ` (Ratio ${investment.ratio}:1 • ARS)` : ` (${nativeCur})`}
                     </div>
                 </TableCell>
                 <TableCell>{investment.amount.toFixed(4)}</TableCell>
-                <TableCell>{isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (purchasePrice !== undefined ? formatCurrency(purchasePrice) : 'N/A')}</TableCell>
-                <TableCell>{isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (purchaseValue !== null ? formatCurrency(purchaseValue) : 'N/A')}</TableCell>
+                <TableCell>{isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (pPriceFmt ? pPriceFmt.primary : 'N/A')}</TableCell>
+                <TableCell>{isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (pValFmt ? pValFmt.primary : 'N/A')}</TableCell>
                 <TableCell>
-                    {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : currentValue !== null ? formatCurrency(currentValue) : 'N/A'}
+                    {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : cValFmt ? (
+                        <div>
+                            <div className='font-medium'>{cValFmt.primary}</div>
+                            {cValFmt.secondary && (
+                                <div className='text-[11px] text-muted-foreground'>≈ {cValFmt.secondary}</div>
+                            )}
+                        </div>
+                    ) : 'N/A'}
                 </TableCell>
                 <TableCell>
                     {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (
-                        pnl !== null && pnlPercent !== null ? (
+                        pnl !== null && pnlPercent !== null && pnlFormatted ? (
                             <div className={`flex items-center gap-1 font-medium ${pnl >= 0 ? 'text-green-600' : 'text-destructive'}`}>
                                 {pnl >= 0 ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />}
-                                <span>{formatCurrency(pnl)} ({pnlPercent.toFixed(2)}%)</span>
+                                <span>{pnlFormatted} ({pnlPercent.toFixed(2)}%)</span>
                             </div>
                         ) : 'N/A'
                     )}
@@ -332,23 +339,38 @@ export function InvestmentsManager({
                         isLoading={isLoading}
                         period={period}
                         setPeriod={setPeriod}
-                        showInArs={showInArs}
+                        showInArs={chartShowInArs}
+                        dollarRate={dollarRate}
                     />
                     <Card>
                         <CardHeader>
-                            <div className='flex justify-between items-center'>
+                            <div className='flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3'>
                                 <CardTitle>Detalle de Activos</CardTitle>
-                                <div className="flex items-center space-x-3">
-                                    <span className="text-xs text-muted-foreground hidden sm:inline-block">
-                                        Dólar Blue: <strong className="text-foreground">${dollarRate.toLocaleString('es-AR')}</strong>
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <span className="text-xs text-muted-foreground">
+                                        {dollarLabel}: <strong className="text-foreground">${dollarRate.toLocaleString('es-AR')}</strong>
                                     </span>
-                                    <div className="flex items-center space-x-2">
-                                        <Switch
-                                            id="currency-switch"
-                                            checked={showInArs}
-                                            onCheckedChange={setShowInArs}
-                                        />
-                                        <Label htmlFor="currency-switch">Mostrar en {showInArs ? "ARS" : "USD"}</Label>
+                                    <div className="inline-flex rounded-lg border bg-muted/50 p-0.5 text-xs">
+                                        {(
+                                            [
+                                                { id: 'native', label: 'Nativa (Auto)' },
+                                                { id: 'ARS', label: 'ARS' },
+                                                { id: 'USD', label: 'USD' },
+                                            ] as Array<{ id: PortfolioCurrencyMode; label: string }>
+                                        ).map((opt) => (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => setCurrencyMode(opt.id)}
+                                                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                                                    currencyMode === opt.id
+                                                        ? 'bg-background text-foreground shadow-xs'
+                                                        : 'text-muted-foreground hover:text-foreground'
+                                                }`}
+                                            >
+                                                {opt.label}
+                                            </button>
+                                        ))}
                                     </div>
                                 </div>
                             </div>
@@ -459,7 +481,11 @@ export function InvestmentsManager({
                     investment={investmentToSell}
                     userId={userId}
                     prices={currentPrices}
-                    showInArs={showInArs}
+                    showInArs={
+                        currencyMode === 'native'
+                            ? getAssetNativeCurrency(investmentToSell) === 'ARS'
+                            : currencyMode === 'ARS'
+                    }
                     dollarRate={dollarRate}
                     onSuccess={() => {
                         setIsSellDialogOpen(false);

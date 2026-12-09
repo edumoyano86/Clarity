@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resilientGenerate } from '@/ai/resilient-generate';
 import { z } from 'genkit';
-import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import {
+  checkRateLimit,
+  extractBearerToken,
+  verifyFirebaseIdToken,
+  verifyWebhookSecret,
+} from '@/lib/sentinel/apiAuth';
 
 const BotParseOutputSchema = z.object({
   type: z.enum(['gasto', 'ingreso']).describe('Tipo de movimiento.'),
@@ -23,20 +29,67 @@ function getAdminDb() {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { message, userId } = body;
+    const providedSecret = req.headers.get('x-webhook-secret');
+    const configuredSecret = process.env.BOT_WEBHOOK_SECRET;
+    const hasValidSecret = verifyWebhookSecret(providedSecret, configuredSecret);
 
-    if (!message || typeof message !== 'string') {
+    let verifiedUid: string | null = null;
+    if (!hasValidSecret) {
+      const token = extractBearerToken(req);
+      if (!token) {
+        return NextResponse.json(
+          { error: 'No autenticado: se requiere token Firebase Bearer o x-webhook-secret válido.' },
+          { status: 401 }
+        );
+      }
+      try {
+        const verified = await verifyFirebaseIdToken(token);
+        verifiedUid = verified.uid;
+      } catch (err: unknown) {
+        return NextResponse.json(
+          { error: err instanceof Error ? err.message : 'Token inválido' },
+          { status: 401 }
+        );
+      }
+    }
+
+    const body = await req.json();
+    const message = typeof body?.message === 'string' ? body.message.trim() : '';
+    const requestedUserId = typeof body?.userId === 'string' ? body.userId.trim() : '';
+
+    if (verifiedUid && requestedUserId && requestedUserId !== verifiedUid) {
       return NextResponse.json(
-        { error: 'El campo "message" es requerido y debe ser texto.' },
+        { error: 'No autorizado para registrar transacciones en otra cuenta.' },
+        { status: 403 }
+      );
+    }
+
+    const userId = verifiedUid || requestedUserId;
+    if (!message || message.length > 500) {
+      return NextResponse.json(
+        { error: 'El campo "message" es requerido (máximo 500 caracteres).' },
         { status: 400 }
       );
     }
 
-    if (!userId || typeof userId !== 'string') {
+    if (!userId) {
       return NextResponse.json(
         { error: 'El campo "userId" es requerido para asociar la transacción.' },
         { status: 400 }
+      );
+    }
+
+    const rate = checkRateLimit(`bot-webhook:${userId}`, {
+      maxRequests: 30,
+      windowMs: 60_000,
+    });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'Límite de solicitudes del bot excedido. Intenta en unos segundos.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rate.retryAfterSec) },
+        }
       );
     }
 

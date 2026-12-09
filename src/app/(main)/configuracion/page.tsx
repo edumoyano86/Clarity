@@ -43,12 +43,14 @@ import {
 import { seedDefaultCategoriesIfEmpty } from '@/lib/seed-categories';
 import { BankSyncManager } from '@/components/open-banking/bank-sync-manager';
 import { BotSimulator } from '@/components/ai/bot-simulator';
+import { useUserPreferences } from '@/context/user-preferences-context';
 
 export default function ConfiguracionPage() {
   const { user, isUserLoading } = useUser();
   const auth = useAuth();
   const firestore = useFirestore();
   const { toast } = useToast();
+  const { dollarLabel, dollarRate, isLoadingRate } = useUserPreferences();
 
   const [displayName, setDisplayName] = useState('');
   const [preferredCurrency, setPreferredCurrency] = useState('ARS');
@@ -337,8 +339,14 @@ export default function ConfiguracionPage() {
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Utilizada para valorizar activos en moneda extranjera y acciones CEDEARs.
+                  Utilizada para valorizar acciones, CEDEARs y activos locales. En Inversiones, el modo <strong>Nativa (Auto)</strong> mantiene Cripto y acciones US en USD, y CEDEARs/Fondos en ARS.
                 </p>
+                <div className="inline-flex items-center gap-1.5 rounded-md border bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-foreground">
+                  <span>{dollarLabel} en vivo:</span>
+                  <span>
+                    {isLoadingRate ? 'Actualizando...' : `$${dollarRate.toLocaleString('es-AR')}`}
+                  </span>
+                </div>
               </div>
             </div>
           </CardContent>

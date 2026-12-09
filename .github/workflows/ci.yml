@@ -27,7 +27,10 @@ jobs:
       - name: Typecheck TypeScript
         run: npm run typecheck
 
-      - name: Run Financial Tests
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Unit & Security Tests
         run: npm test
 
       - name: Build Next.js Application

@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TrendingUp, TrendingDown, Wallet, BookUser } from "lucide-react";
 import { usePrivacy } from "@/context/privacy-context";
+import { useUserPreferences } from "@/context/user-preferences-context";
 
 type SummaryCardsProps = {
   totalIngresos: number;
@@ -11,13 +12,9 @@ type SummaryCardsProps = {
   totalInversiones?: number;
 };
 
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(amount);
-};
-
-
 export function SummaryCards({ totalIngresos, totalGastos, balance, cuentasPorPagar, periodoLabel, totalInversiones = 0 }: SummaryCardsProps) {
   const { mask } = usePrivacy();
+  const { formatPreferred, preferredCurrency, dollarLabel, dollarRate } = useUserPreferences();
   const patrimonioNeto = balance + totalInversiones - cuentasPorPagar;
   
   return (
@@ -28,7 +25,7 @@ export function SummaryCards({ totalIngresos, totalGastos, balance, cuentasPorPa
           <TrendingUp className="h-4 w-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
-          <div className="text-2xl font-bold">{mask(formatCurrency(totalIngresos))}</div>
+          <div className="text-2xl font-bold">{mask(formatPreferred(totalIngresos))}</div>
           <p className="text-xs text-muted-foreground">{periodoLabel}</p>
         </CardContent>
       </Card>
@@ -38,7 +35,7 @@ export function SummaryCards({ totalIngresos, totalGastos, balance, cuentasPorPa
           <TrendingDown className="h-4 w-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
-          <div className="text-2xl font-bold">{mask(formatCurrency(totalGastos))}</div>
+          <div className="text-2xl font-bold">{mask(formatPreferred(totalGastos))}</div>
            <p className="text-xs text-muted-foreground">{periodoLabel}</p>
         </CardContent>
       </Card>
@@ -48,7 +45,7 @@ export function SummaryCards({ totalIngresos, totalGastos, balance, cuentasPorPa
           <BookUser className="h-4 w-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
-          <div className="text-2xl font-bold">{mask(formatCurrency(cuentasPorPagar))}</div>
+          <div className="text-2xl font-bold">{mask(formatPreferred(cuentasPorPagar))}</div>
           <p className="text-xs text-muted-foreground">Total de deudas pendientes</p>
         </CardContent>
       </Card>
@@ -59,13 +56,18 @@ export function SummaryCards({ totalIngresos, totalGastos, balance, cuentasPorPa
         </CardHeader>
         <CardContent>
           <div className={`text-2xl font-bold ${balance >= 0 ? 'text-green-600' : 'text-destructive'}`}>
-            {mask(formatCurrency(balance))}
+            {mask(formatPreferred(balance))}
           </div>
           <p className="text-xs text-muted-foreground">
             {totalInversiones > 0 ? (
-              <span>Patrimonio Neto: <strong className="text-foreground">{mask(formatCurrency(patrimonioNeto))}</strong></span>
+              <span>Patrimonio Neto: <strong className="text-foreground">{mask(formatPreferred(patrimonioNeto))}</strong></span>
             ) : (
               'Liquidez total (histórica)'
+            )}
+            {preferredCurrency !== 'ARS' && (
+              <span className="block text-[10px] opacity-80 mt-0.5">
+                Ref. {dollarLabel}: ${dollarRate.toLocaleString('es-AR')}
+              </span>
             )}
           </p>
         </CardContent>

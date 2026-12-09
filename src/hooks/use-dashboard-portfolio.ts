@@ -2,11 +2,12 @@
 
 import { useState, useEffect } from 'react';
 import { Investment, PortfolioDataPoint, PriceData, PriceHistory } from '@/lib/definitions';
-import { subDays, startOfDay, getUnixTime, isAfter, differenceInDays, addDays, min, max } from 'date-fns';
+import { subDays, startOfDay, getUnixTime, isAfter, differenceInDays, addDays, min } from 'date-fns';
 import { getCryptoPriceHistory } from '@/ai/flows/crypto-price-history';
 import { getStockPriceHistory } from '@/ai/flows/stock-price-history';
 import { getCryptoPrices } from '@/ai/flows/crypto-prices';
 import { getStockPrices } from '@/ai/flows/stock-prices';
+import { useUserPreferences } from '@/context/user-preferences-context';
 
 export type PortfolioPeriod = 7 | 30 | 90;
 
@@ -14,6 +15,7 @@ export function useDashboardPortfolio(
     investments: Investment[] | null,
     period: PortfolioPeriod
 ) {
+    const { dollarRate, dollarType } = useUserPreferences();
     const [chartData, setChartData] = useState<PortfolioDataPoint[]>([]);
     const [totalValue, setTotalValue] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
@@ -47,7 +49,7 @@ export function useDashboardPortfolio(
 
             // 2. Fetch current prices
             let fetchedPrices: PriceData = {};
-            let usdtToArsRate = 1300;
+            let usdtToArsRate = dollarRate > 0 ? dollarRate : 1450;
             const idsToFetch = [...cryptoIds];
             if (stockSymbols.length > 0 && !idsToFetch.includes('tether')) {
                 idsToFetch.push('tether');
@@ -57,20 +59,22 @@ export function useDashboardPortfolio(
                  if (idsToFetch.length > 0) {
                     const cryptoPrices = await getCryptoPrices({ ids: idsToFetch });
                     fetchedPrices = { ...fetchedPrices, ...cryptoPrices };
-                    if (cryptoPrices['tether']) {
+                    if (dollarType === 'crypto' && cryptoPrices['tether']?.price) {
                         usdtToArsRate = cryptoPrices['tether'].price;
                     }
                 }
-                for (const symbol of stockSymbols) {
-                    try {
-                        const stockPrice = await getStockPrices({ symbol });
-                        if (stockPrice[symbol]) {
-                            fetchedPrices[symbol] = { price: stockPrice[symbol].price * usdtToArsRate };
+                await Promise.all(
+                    stockSymbols.map(async (symbol) => {
+                        try {
+                            const stockPrice = await getStockPrices({ symbol });
+                            if (stockPrice[symbol]) {
+                                fetchedPrices[symbol] = { price: stockPrice[symbol].price * usdtToArsRate };
+                            }
+                        } catch (e) {
+                             console.warn(`Dashboard: Could not fetch stock price for ${symbol}`, e);
                         }
-                    } catch (e) {
-                         console.warn(`Dashboard: Could not fetch stock price for ${symbol}`, e);
-                    }
-                }
+                    })
+                );
             } catch (e) {
                 console.error("Dashboard: Failed to fetch prices", e);
             }
@@ -87,26 +91,25 @@ export function useDashboardPortfolio(
             const startTimestamp = getUnixTime(historyFetchStartDate);
             const endTimestamp = getUnixTime(endDate);
 
-            const historyResults: { id: string; data: Record<string, number> }[] = [];
             const allAssets = [...stockSymbols.map(s => ({type: 'stock', id: s})), ...cryptoIds.map(c => ({type: 'crypto', id: c}))];
             if (stockSymbols.length > 0 && !allAssets.some(a => a.id === 'tether')) {
                 allAssets.push({ type: 'crypto', id: 'tether' });
             }
             
-            for (const asset of allAssets) {
-                try {
-                    let history: { history: Record<string, number> };
-                    if (asset.type === 'stock') {
-                        history = await getStockPriceHistory({ symbol: asset.id, from: startTimestamp, to: endTimestamp });
-                    } else {
-                        history = await getCryptoPriceHistory({ id: asset.id, from: startTimestamp, to: endTimestamp });
+            const historyResults = await Promise.all(
+                allAssets.map(async (asset) => {
+                    try {
+                        const history =
+                            asset.type === 'stock'
+                                ? await getStockPriceHistory({ symbol: asset.id, from: startTimestamp, to: endTimestamp })
+                                : await getCryptoPriceHistory({ id: asset.id, from: startTimestamp, to: endTimestamp });
+                        return { id: asset.id, data: history.history || {} };
+                    } catch (e) {
+                        console.warn(`Dashboard: Could not fetch history for ${asset.id}:`, e);
+                        return { id: asset.id, data: {} };
                     }
-                     historyResults.push({ id: asset.id, data: history.history || {} });
-                } catch (e) {
-                    console.warn(`Dashboard: Could not fetch history for ${asset.id}:`, e);
-                    historyResults.push({ id: asset.id, data: {} });
-                }
-            }
+                })
+            );
             
             const tempPriceHistory: PriceHistory = new Map();
             historyResults.forEach(res => {
@@ -124,7 +127,10 @@ export function useDashboardPortfolio(
                 const stockHistory = tempPriceHistory.get(symbol);
                 if (stockHistory) {
                     for (const [dateStr, usdPrice] of stockHistory.entries()) {
-                        const dailyRate = tetherHistory?.get(dateStr) || usdtToArsRate;
+                        const dailyRate =
+                            dollarType === 'crypto'
+                                ? tetherHistory?.get(dateStr) || usdtToArsRate
+                                : usdtToArsRate;
                         stockHistory.set(dateStr, usdPrice * dailyRate);
                     }
                 }
@@ -134,7 +140,7 @@ export function useDashboardPortfolio(
             if (totalDaysInHistory >= 0) {
                  for (const [assetId, pricesMap] of tempPriceHistory.entries()) {
                     // Fallback to current price if history is completely empty
-                    const lastResortPrice = currentPrices[assetId]?.price;
+                    const lastResortPrice = fetchedPrices[assetId]?.price;
                     
                     // BACKWARD PASS to fill missing data from the future
                     let nextKnownPrice: number | undefined;
@@ -174,7 +180,7 @@ export function useDashboardPortfolio(
         };
 
         fetchMasterData();
-    }, [investments]);
+    }, [investments, dollarRate, dollarType]);
     
     // Effect 2: Process data and generate chart when period or master data changes
     useEffect(() => {

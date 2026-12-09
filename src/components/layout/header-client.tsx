@@ -20,8 +20,9 @@ import { useToast } from '@/hooks/use-toast';
 import { NotificationsPopover } from '@/components/layout/notifications-popover';
 import { usePrivacy } from '@/context/privacy-context';
 import { Button } from '@/components/ui/button';
-import { Eye, EyeOff, Radio } from 'lucide-react';
+import { Eye, EyeOff, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { OPEN_COMMAND_PALETTE_EVENT } from '@/components/layout/command-palette';
 
 export default function HeaderClient() {
   const { user } = useUser();
@@ -155,6 +156,34 @@ export default function HeaderClient() {
           </div>
         )}
       </div>
+
+      {/* Disparador rápido Command Palette (Ctrl+K) */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={() => window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT))}
+        className={cn(
+          'gap-2 px-2.5 text-xs',
+          isSentinel
+            ? 'h-7 bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 border border-white/10'
+            : 'h-9 text-muted-foreground hover:text-foreground border border-border/60 bg-muted/40'
+        )}
+        title="Abrir paleta de comandos (Ctrl+K)"
+      >
+        <Search className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Buscar...</span>
+        <kbd
+          className={cn(
+            'hidden md:inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-mono',
+            isSentinel
+              ? 'bg-zinc-800 text-zinc-400 border border-white/10'
+              : 'bg-background text-muted-foreground border'
+          )}
+        >
+          Ctrl+K
+        </kbd>
+      </Button>
 
       {/* Modo Privacidad (Ocultar Saldos) - solo si no está en Sentinel */}
       {!isSentinel && (

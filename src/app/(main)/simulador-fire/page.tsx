@@ -42,7 +42,7 @@ import { collection, query, orderBy } from 'firebase/firestore';
 import { Investment, WalletAccount, Transaction, PriceData } from '@/lib/definitions';
 import { getCryptoPrices } from '@/ai/flows/crypto-prices';
 import { getStockPrices } from '@/ai/flows/stock-prices';
-import { fetchDollarRate } from '@/lib/dollar-rate';
+import { useUserPreferences } from '@/context/user-preferences-context';
 
 export interface AssetHoldingDetail {
   id: string;
@@ -138,7 +138,7 @@ export default function SimuladorFirePage() {
 
   // Moneda: Por defecto en ARS (la moneda en que el usuario tiene sus registros reales), con switch a USD
   const [showInArs, setShowInArs] = useState<boolean>(true);
-  const [dollarRate, setDollarRate] = useState<number>(1450);
+  const { dollarRate, dollarLabel } = useUserPreferences();
   const [currentPrices, setCurrentPrices] = useState<PriceData>({});
   const [isLoadingPrices, setIsLoadingPrices] = useState(false);
   const [showHoldingsDetail, setShowHoldingsDetail] = useState(false);
@@ -153,15 +153,6 @@ export default function SimuladorFirePage() {
   const [desiredMonthlyExpensesARS, setDesiredMonthlyExpensesARS] = useState<number>(71100);
   const [currentAge, setCurrentAge] = useState<number>(30);
   const [isSynced, setIsSynced] = useState(false);
-
-  // Obtener cotización Dólar Blue
-  useEffect(() => {
-    let isMounted = true;
-    fetchDollarRate().then((rate) => {
-      if (isMounted && rate > 0) setDollarRate(rate);
-    });
-    return () => { isMounted = false; };
-  }, []);
 
   // Cargar cotizaciones de mercado en tiempo real
   useEffect(() => {
@@ -593,7 +584,7 @@ export default function SimuladorFirePage() {
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center space-x-2 bg-background px-3 py-1.5 rounded-lg border text-xs font-semibold shadow-xs">
-            <span className="text-muted-foreground text-[11px]">Dólar Blue: ${dollarRate.toLocaleString('es-AR')}</span>
+            <span className="text-muted-foreground text-[11px]">{dollarLabel}: ${dollarRate.toLocaleString('es-AR')}</span>
             <div className="h-3.5 w-px bg-border" />
             <Switch
               id="fire-currency"

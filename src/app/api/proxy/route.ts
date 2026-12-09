@@ -1,44 +1,52 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { authenticateApiRequest } from '@/lib/sentinel/apiAuth';
+import { safeExternalFetch, validateSentinelProxyUrl } from '@/lib/sentinel/security';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  const auth = await authenticateApiRequest(request, {
+    routeKey: 'proxy',
+    maxRequests: 60,
+    windowMs: 60_000,
+  });
+  if (!auth.ok) return auth.response;
+
   const targetUrl = request.nextUrl.searchParams.get('url');
 
   if (!targetUrl) {
     return NextResponse.json({ error: 'Falta parámetro url' }, { status: 400 });
   }
 
-  try {
-    const parsed = new URL(targetUrl);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return NextResponse.json({ error: 'Protocolo no permitido' }, { status: 400 });
-    }
-
-    const res = await fetch(targetUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept':
-          'text/html,application/xhtml+xml,application/xml,text/xml,application/json;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9,es;q=0.8'
-      },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(12000)
-    });
-
-    const data = await res.text();
-    return new NextResponse(data, {
-      status: res.status,
-      headers: {
-        'Content-Type': res.headers.get('content-type') || 'application/xml; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*'
-      }
-    });
-  } catch (error: any) {
+  const validation = validateSentinelProxyUrl(targetUrl);
+  if (!validation.ok) {
     return NextResponse.json(
-      { error: error?.message || 'Error en proxy' },
-      { status: 500 }
+      { error: validation.reason },
+      { status: validation.status }
+    );
+  }
+
+  try {
+    const result = await safeExternalFetch(validation.url.toString(), {
+      timeoutMs: 12000,
+      signal: request.signal,
+    });
+
+    return new NextResponse(result.body, {
+      status: result.status,
+      headers: {
+        ...auth.rateLimitHeaders,
+        'Content-Type': result.contentType || 'application/xml; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Error en proxy';
+    const isSecurityBlock = /SSRF|no autorizado|interno|inválida/i.test(msg);
+    return NextResponse.json(
+      { error: msg },
+      { status: isSecurityBlock ? 403 : 502 }
     );
   }
 }
-

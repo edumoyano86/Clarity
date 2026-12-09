@@ -1,0 +1,313 @@
+================================================================================
+              CLARITY + SENTINEL - PLAN DE MEJORAS Y NUEVAS FUNCIONES
+================================================================================
+Fecha de Auditoría: 9 de Diciembre de 2026
+Estado del Proyecto: Clarity v2.x (Fases 1-8 base completadas) + Sentinel
+                     integrado en `/sentinel` (Noticias, Deportes, Pastelería,
+                     Cazador de Precios y Bóveda Oscura con 5 proveedores:
+                     XVideos, xHamster, RedTube, YouJizz y Pornhub).
+Objetivo: Elevar Clarity + Sentinel a un ecosistema financiero y de curación
+          personal cohesivo, más rápido, automatizado, con IA accionable y
+          estándar listo para producción.
+================================================================================
+
+INSTRUCCIONES DE USO:
+Marca con una [X] las tareas que deseas ejecutar y con [-] las que descartas.
+
+--------------------------------------------------------------------------------
+RESUMEN EJECUTIVO DEL DIAGNÓSTICO ACTUAL (DIC 2026)
+--------------------------------------------------------------------------------
+El núcleo actual es muy completo y ya tiene tests (`tests/*.test.mjs`) y CI en
+`.github/workflows/ci.yml`, pero la auditoría directa del código detectó brechas
+concretas de unificación, escalabilidad y valor agregado:
+
+1. Desalineación de Proyecto Firebase y Carpeta Legada:
+   - `.firebaserc` apunta a `studio-468089430-c9a2d`, mientras que `.env.local`
+     y `src/firebase/server.ts` apuntan a `clarity-d5e76`.
+   - La carpeta legada `Sentinel/` (con Supabase y `node_modules` propio) sigue
+     en la raíz generando confusión y peso innecesario.
+2. Preferencias Desconectadas (`preferredCurrency` y `dollarType`):
+   - Se configuran y guardan en `src/app/(main)/configuracion/page.tsx`, pero
+     ningún otro módulo las consume; los montos permanecen acoplados a ARS.
+3. Carga y Costos en Firestore sin Límite Temporal:
+   - `src/app/(main)/page.tsx`, `src/app/(main)/transacciones/page.tsx` y
+     `src/lib/actions.ts` descargan toda la colección histórica `transactions`
+     sin paginación ni resúmenes mensuales acumulados.
+4. Caché de Mercado Volátil en RAM:
+   - `src/lib/market-cache.ts` solo guarda precios en un `Map` en memoria,
+     aunque `firestore.rules` ya contempla la colección `marketPrices/{assetId}`.
+5. Automatizaciones Aún Parciales:
+   - `src/lib/open-banking.ts` opera con movimientos simulados
+     (`generateSampleBankMovements`).
+   - `src/ai/flows/clarity-chat.ts` recibe contexto estático de solo lectura,
+     sin Genkit Tools ni capacidad de ejecutar acciones.
+   - `src/components/transacciones/recurring-transactions.tsx` exige disparo
+     manual y todavía no impacta saldos de billeteras (`walletId`).
+   - `src/components/sentinel/MorningBriefing.tsx` muestra 3 tarjetas fijas
+     hardcodeadas en lugar de contenido real del día.
+6. Oportunidades de UX y Arquitectura:
+   - `cmdk` ya figura en `package.json`, pero aún no hay Command Palette global.
+   - Tres archivos crecieron demasiado (`src/components/sentinel/Hub.tsx`,
+     `src/app/(main)/simulador-fire/page.tsx`,
+     `src/app/(main)/compartido/page.tsx`) y quedan 9 warnings en `next lint`.
+
+================================================================================
+FASE 1: HIGIENE TÉCNICA, UNIFICACIÓN Y RENDIMIENTO (URGENCIA: ALTA)
+================================================================================
+Limpiar deuda técnica actual y reducir latencia, lecturas y riesgos de deploy.
+
+[ X] 1.1 Unificación de Proyecto Firebase y Archivo de Carpeta Legada `Sentinel/` (Completado: `.firebaserc` -> `clarity-d5e76` y eliminada carpeta legada `Sentinel/`)
+    - Actualizar `.firebaserc` para que `"default"` apunte a `clarity-d5e76`
+      (alineado con `.env.local` y `src/firebase/server.ts`).
+    - Mover o eliminar la carpeta legada `Sentinel/` (Supabase) previa
+      confirmación de respaldo, eliminando su `node_modules` duplicado y la
+      confusión sobre qué módulo está activo.
+
+[X ] 1.2 Conexión Global de Moneda Preferida y Tipo de Dólar X] Aca recordar que hay cosas que se necesitan en pesos y cosas que se necesitan en dolar, por ejemplo un btc en dolar pero un cedears en pesos (Completado con modo Nativa Auto por activo + ARS/USD)
+    - Crear un `UserPreferencesContext` alimentado desde `users/{uid}` para que
+      `preferredCurrency` y `dollarType` (guardados en
+      `src/app/(main)/configuracion/page.tsx`) gobiernen Dashboard, Inversiones,
+      Simulador FIRE y Reportes mediante un formateador único global.
+
+[ X] 1.3 Caché L2 Persistente de Cotizaciones en Firestore (`marketPrices/{assetId}`) (Completado en `market-cache.ts` y flows de mercado)
+    - Evolucionar `src/lib/market-cache.ts` para usar la colección
+      `marketPrices/{assetId}` (ya habilitada en `firestore.rules` para lectura
+      de clientes y escritura desde servidor/Admin SDK).
+    - Sobrevive a cold starts y comparte cotizaciones frescas entre usuarios,
+      bajando llamadas a Finnhub / Yahoo Finance / CoinGecko.
+
+[X ] 1.4 Paginación y Resúmenes Mensuales en Firestore (`monthlySummaries`)
+    - Evitar descargar el historial completo de `transactions` en
+      `src/app/(main)/page.tsx`, `src/app/(main)/transacciones/page.tsx` y
+      `src/lib/actions.ts`.
+    - Mantener documentos agregados `users/{uid}/monthlySummaries/{yyyy-MM}`
+      (ingresos, gastos por categoría, pagos) y paginar movimientos con
+      `limit` + `startAfter` y filtro por período.
+
+[X ] 1.5 Refactorización Modular y Limpieza de Lint (0 Warnings)
+    - Dividir los tres archivos monolíticos grandes en hooks y subcomponentes
+      cohesivos: `src/components/sentinel/Hub.tsx`,
+      `src/app/(main)/simulador-fire/page.tsx` y
+      `src/app/(main)/compartido/page.tsx`.
+    - Resolver los 9 warnings actuales de `next lint` (`exhaustive-deps`,
+      `@next/next/no-img-element` y carga de fuentes en `layout.tsx`).
+
+================================================================================
+FASE 2: NUEVAS FUNCIONALIDADES CORE PARA CLARITY FINANZAS (ALTO IMPACTO)
+================================================================================
+Herramientas financieras clave para uso diario realista en Argentina y LATAM.
+
+[X ] 2.1 Tarjetas de Crédito y Compras en Cuotas Automáticas
+    - Crear entidad `CreditCard` (banco/emisor, día de cierre, día de
+      vencimiento, límite total y disponible, moneda).
+    - Al cargar un gasto en cuotas (ej. 3, 6 o 12 cuotas, con o sin interés),
+      generar automáticamente el cronograma mensual futuro y proyectarlo en
+      `src/lib/cash-flow.ts` y `src/components/cuentas/bills-calendar-timeline.tsx`.
+    - Resumen mensual por ciclo con botón "Pagar resumen" que debite de una
+      billetera (`walletId`).
+
+[ X] 2.2 Multi-Moneda Nativa (ARS / USD / EUR / USDT) + Ajuste por Inflación
+    - Permitir registrar transacciones, cuentas y metas en su moneda original
+      guardando el tipo de cambio de referencia del día.
+    - Agregar selector de vista en Dashboard e históricos: "ARS nominal",
+      "ARS ajustados por IPC" o "USD constantes", para comparar meses sin
+      distorsión inflacionaria. esto comparacion pero que no vaya cambiando los valores solo por inflacion
+
+[ X] 2.3 Motor de Recurrentes 100% Automático + Billeteras + Web Push (FCM)
+    - Evolucionar `src/components/transacciones/recurring-transactions.tsx`
+      para auto-ejecutar vencidos al abrir el Dashboard (mostrando toast con
+      opción "Deshacer") o mediante tarea programada en servidor.
+    - Sumar cadencias quincenal, bimestral y anual, vincular origen/destino a
+      `walletId` actualizando saldos atómicamente, y enviar notificaciones Web Push
+      (FCM) ante vencimientos inminentes o desvíos del presupuesto 50/30/20.
+
+[ X] 2.4 Inversiones Pro v2 (Rendimiento Real, TNA y Rebalanceo)
+    - Calcular P&L Realizado vs No Realizado (PPP / FIFO) por posición.
+    - Incorporar registro de dividendos/rentas y soporte nativo para instrumentos
+      locales (FCI, Plazos Fijos y Billeteras Remuneradas con cálculo por TNA).
+    - Agregar alertas de precio objetivo y sugerencias de rebalanceo según el
+      perfil de riesgo del usuario.
+
+[X ] 2.5 UX de Fricción Cero: Command Palette (`Ctrl+K`), Carga por Voz y Anual (Command Palette `Ctrl+K` completado; pendientes dictado por voz y reporte anual)
+    - Implementar buscador y lanzador global con `Ctrl+K` / `⌘+K` usando `cmdk`
+      (ya instalado en `package.json`) para ir a módulos, buscar gastos o crear
+      un movimiento rápido desde cualquier pantalla.
+    - Agregar dictado rápido por voz (Web Speech API -> Gemini) para cargar
+      gastos hablando.
+    - Exportación de Reporte Anual Contable/Patrimonial consolidado (PDF y
+      Excel multi-hoja).
+
+================================================================================
+FASE 3: INTELIGENCIA ARTIFICIAL ACCIONABLE Y AUTOMATIZACIÓN BANCARIA
+================================================================================
+Pasar de IA consultiva y sincronización simulada a automatización real.
+
+[ X] 3.1 Clarity AI Copilot v2 con Genkit Tools (Function Calling)
+    - Evolucionar `src/ai/flows/clarity-chat.ts` para que el asistente consulte
+      Firestore bajo demanda (transacciones del mes, vencimientos, metas,
+      billeteras) en lugar de depender de un resumen estático.
+    - Habilitar herramientas de acción siempre con confirmación explícita en UI:
+      "Cargá $18.000 en Supermercado", "Creá una meta para vacaciones" o "Simulá
+      si conviene cancelar esta deuda primero este mes".
+
+[ X] 3.2 Open Banking Real (Superar Simulación de `src/lib/open-banking.ts`)
+    - Importador inteligente de resúmenes bancarios y de tarjetas en PDF usando
+      Gemini Multimodal con detección de duplicados y vista previa editable.
+    - Canal de ingesta automática por reenvío de comprobantes o emails de alerta
+      bancaria hacia un endpoint autenticado.
+    - Conexión real read-only con exchanges cripto y direcciones públicas de
+      wallets, manteniendo credenciales API cifradas exclusivamente en servidor.
+
+[ X] 3.3 Auto-Categorización Inteligente + Bot WhatsApp/Telegram v2
+    - Aprendizaje progresivo comercio -> `categoryId` y `walletId` basado en el
+      historial real del usuario para prellenar formularios y webhook.
+    - En `src/app/api/bot/webhook/route.ts`, sumar verificación nativa de firma
+      de webhooks de Telegram/Meta, soporte para fotos de tickets y notas de voz.
+
+[X ] 3.4 Gobernanza y Control de Costos de IA
+    - Cachear análisis y reportes mensuales repetidos si no hubo movimientos
+      nuevos, mostrar alerta preventiva ante cuota baja o error 402 y enrutar
+      extracciones simples a modelos livianos dejando los pesados para asesoría.
+
+================================================================================
+FASE 4: EVOLUCIÓN DE SENTINEL (NOTICIAS, RECETAS, DEPORTES Y OFERTAS)
+================================================================================
+Convertir el hub de contenido en un lector y laboratorio culinario de nivel pro.
+
+[ X] 4.1 Morning Briefing Dinámico con IA (Completado: `/api/sentinel/briefing` + `briefingServer.ts` + lector in-app)
+    - Reemplazar las 3 tarjetas hardcodeadas de
+      `src/components/sentinel/MorningBriefing.tsx` por un resumen diario real
+      generado con Gemini a partir de los feeds del día y gustos del usuario,
+      cacheado 1 vez al día en `sentinelCache`.
+
+[ X] 4.2 IA Integrada en el Lector (`src/components/sentinel/ReaderModal.tsx`)
+    - Botón "Resumir en 3 claves", traducción in-app limpia de noticias en
+      inglés al español y cálculo automático de tiempo estimado de lectura.
+
+[X ] 4.3 Laboratorio de Pastelería v2 (Modo Cocina Interactivo + IA)
+    - Temporizadores integrados por paso de receta y lectura por voz manos
+      libres (TTS) para cocinar sin tocar la pantalla.
+    - Adaptador con IA para sustituir ingredientes faltantes o convertir recetas
+      (sin TACC, sin lactosa, versión vegana) y guardado de "Mis versiones y
+      notas de horneado".
+
+[ X] 4.4 Fuentes RSS y Canales Personalizados por Usuario
+    - Permitir agregar blogs, diarios o feeds RSS propios validados contra las
+      reglas anti-SSRF de `src/lib/sentinel/securityCore.ts`.
+    - Etiquetas múltiples en colección guardada, buscador full-text sobre
+      títulos/notas/extractos y marca de estado "Pendiente / Leído".
+
+[ X] 4.5 Motor "Para Ti" v2 (`src/lib/sentinel/recommendationEngine.ts`)
+    - Feedback explícito bidireccional ("Más como esto" / "Menos de esto" /
+      silenciar fuente o tópico), decaimiento temporal para que intereses viejos
+      pierdan peso y señales implícitas locales de lectura (sin enviar ruido).
+
+================================================================================
+FASE 5: SINERGIA REAL CLARITY <-> SENTINEL (ECOSISTEMA INTEGRADO)
+================================================================================
+Conectar las dos mitades de la app para que se potencien entre sí.
+
+[X ] 5.1 Cazador de Precios <-> Lista de Deseos (`/deseos`)
+    - Enviar una oferta encontrada en Sentinel directo a `/deseos` con precio y
+      enlace, y desde cada Deseo en Clarity ofrecer "Rastrear mejor precio en
+      Sentinel".
+    - Calcular automáticamente cómo impacta esa compra en tu 30% disponible de
+      la regla 50/30/20 antes de decidir comprar.
+
+[X ] 5.2 Recetas de Pastelería <-> Presupuesto y Lista de Compras
+    - Transformar los ingredientes escalados en `src/lib/sentinel/recipeScaler.ts`
+      en una lista de compras tildable con costo estimado y registro en 1 clic
+      hacia `/transacciones`.
+
+[X ] 5.3 Radar de Noticias de tu Portafolio (`/inversiones` <-> Noticias)
+    - Cruzar automáticamente los tickers y criptoactivos que posees en Clarity
+      con Sentinel Noticias/Finanzas para mostrar un bloque contextual con
+      novedades relevantes de tus tenencias.
+
+[X] 5.4 Backup Unificado de Soberanía Total
+    - Incluir colección guardada, notas, creadores seguidos y preferencias de
+      Sentinel dentro de la exportación/importación JSON de `/configuracion`,
+      con checkbox opcional para excluir Bóveda Oscura por privacidad.
+
+================================================================================
+FASE 6: BÓVEDA OSCURA - PRIVACIDAD REFORZADA, CURACIÓN Y REPRODUCCIÓN
+================================================================================
+Elevar discreción, control de filtros y experiencia de reproducción privada.
+
+[ X] 6.1 Bloqueo Real con PIN / Biometría (WebAuthn) y Auto-Bloqueo
+    - Reemplazar el toggle booleano actual por PIN numérico o Passkey/biometría
+      del dispositivo, sumando auto-bloqueo tras X minutos de inactividad o al
+      perder foco la pestaña.
+
+[ X] 6.2 Playlists Privadas, Etiquetas Propias y Lista Negra ("No mostrar")
+    - Organizar videos guardados en colecciones privadas personalizadas y añadir
+      lista negra de términos/etiquetas/creadores filtrada directamente dentro
+      de `vaultParsers.ts` y `recommendationEngine.ts`.
+
+[ X] 6.3 Historial Efímero de Sesión (Solo RAM)
+    - Mostrar sección "Vistos en esta sesión" almacenada exclusivamente en
+      memoria del navegador (sin Firestore ni `localStorage`), destruida al
+      instante al activar Pánico (`Esc`/`P`) o bloquear la Bóveda.
+
+[X] 6.4 Indicador Anticipado de Reproductor y Control de Proveedores
+    - Badge discreto en cada tarjeta indicando si reproduce in-app o si abre en
+      portal oficial (como xHamster tras el cambio en `/embed/`).
+    - Interruptor en preferencias para habilitar o deshabilitar proveedores
+      individuales (XVideos, xHamster, RedTube, YouJizz, Pornhub) por defecto.
+
+[X] Aca tambien podrias aplicar algo que dijiste arriba que aperezcan segun los gustos del usuario tambien
+
+================================================================================
+FASE 7: CALIDAD, SEGURIDAD EN PRODUCCIÓN Y ESCALABILIDAD SAAS
+================================================================================
+Blindar despliegues, reglas de base de datos, monitoreo y experiencia móvil.
+
+[X ] 7.1 Tests E2E (Playwright) y Pruebas de `firestore.rules` en CI
+    - Sumar pruebas de flujos críticos end-to-end (login, transacción, abono y
+      reversión, Sentinel BFF) y suite automatizada contra Firebase Emulator para
+      verificar `firestore.rules` en `.github/workflows/ci.yml`.
+
+[ X] 7.2 Observabilidad, Headers HTTP de Seguridad y Rotación de Claves
+    - Monitoreo estructurado de errores cliente/servidor + Error Boundaries por
+      módulo, headers de seguridad (`CSP`, `HSTS`, `X-Content-Type-Options`) en
+      `next.config.ts` y rotación/restricción por dominio/IP de las API Keys
+      expuestas o alertadas en Google AI Studio.
+
+[X ] 7.3 Hardening PWA y Experiencia Móvil
+    - Indicador visual de estado offline y cola pendiente de sincronización,
+      refinado de splash/iconos adaptativos y gestos táctiles (swipe) para
+      archivar, guardar o marcar ítems rápidamente.
+
+================================================================================
+MATRIZ DE PRIORIZACIÓN SUGERIDA (4 OLAS DE EJECUCIÓN)
+================================================================================
+Ola 1 - Quick Wins (1 a 3 días, impacto inmediato con bajo esfuerzo) [COMPLETADA]:
+  * 1.1 Unificar `.firebaserc` a `clarity-d5e76` y ordenar carpeta `Sentinel/` (Hecho: carpeta legada `Sentinel/` eliminada)
+  * 1.2 Conectar `preferredCurrency` y `dollarType` globalmente (Hecho, con modo Nativa Auto por activo)
+  * 1.3 Caché L2 de cotizaciones en `marketPrices/{assetId}` (Hecho)
+  * 2.5 Command Palette global (`Ctrl+K`) usando `cmdk` ya instalado (Hecho; faltan voz y reporte anual)
+  * 4.1 Morning Briefing dinámico real en Sentinel (Hecho)
+
+Ola 2 - Alto Impacto Diario (1 semana):
+  * 2.1 Tarjetas de Crédito y Compras en Cuotas
+  * 2.3 Motor de Recurrentes automático + billeteras + Web Push
+  * 4.2 Resumen y traducción IA dentro de `ReaderModal.tsx`
+  * 5.1 Conexión Cazador de Precios <-> Lista de Deseos
+  * 6.1 Bloqueo por PIN/Biometría y auto-bloqueo de Bóveda Oscura
+
+Ola 3 - Diferenciación Pro (2 semanas):
+  * 3.1 Clarity AI Copilot v2 con Genkit Tools accionables
+  * 2.2 Multi-moneda nativa + ajuste por inflación / USD histórico
+  * 2.4 Inversiones Pro v2 (P&L real, TNA, alertas y rebalanceo)
+  * 4.3 Pastelería Modo Cocina (timers, voz, sustituciones)
+  * 4.5 Motor "Para Ti" v2 + 5.2 Lista de compras + 5.3 Radar de Portafolio
+
+Ola 4 - Escala, Automatización y Producción (continuo):
+  * 1.4 Resúmenes mensuales + paginación Firestore
+  * 1.5 Refactorización de monolitos + 0 warnings ESLint
+  * 3.2 Open Banking real (PDF/comprobantes/exchanges) + 3.3 Bot v2
+  * 7.1 E2E + test de `firestore.rules`, 7.2 Observabilidad/CSP, 7.3 PWA móvil
+
+================================================================================
+                                FIN DEL PLAN
+================================================================================

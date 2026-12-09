@@ -1,25 +1,48 @@
+'use client';
+
 import React from 'react';
-import { Search, Menu, Sparkles, Filter, RefreshCw, X, AlertTriangle, Lock } from 'lucide-react';
+import {
+  Search,
+  Menu,
+  Filter,
+  RefreshCw,
+  X,
+  AlertTriangle,
+  Lock,
+} from 'lucide-react';
 import { CATEGORIES } from '@/data/sentinel/mockFeed';
 
-export function Header({ 
-  searchQuery, 
-  onSearchChange, 
-  activeCategory, 
-  onSelectCategory, 
+export interface HeaderProps {
+  searchQuery: string;
+  onSearchChange: (val: string) => void;
+  activeCategory: string;
+  onSelectCategory: (catId: string) => void;
+  onOpenMobileMenu: () => void;
+  onRefresh: () => void;
+  isRefreshing: boolean;
+  onTriggerPanic?: () => void;
+  isVaultLocked?: boolean;
+  onLockVault?: () => void;
+  onUnlockVault?: () => void;
+}
+
+export function Header({
+  searchQuery,
+  onSearchChange,
+  activeCategory,
+  onSelectCategory,
   onOpenMobileMenu,
   onRefresh,
   isRefreshing,
   onTriggerPanic,
   isVaultLocked = false,
   onLockVault = () => {},
-  onUnlockVault = () => {}
-}) {
+}: HeaderProps) {
   const isVault = activeCategory === 'Bóveda Oscura' || activeCategory === 'Bóveda';
+
   return (
     <header className="sticky top-0 z-30 w-full bg-zinc-950/80 backdrop-blur-xl border-b border-white/5 px-4 sm:px-8 py-3.5">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        
         {/* Left: Mobile trigger & Search Input */}
         <div className="flex items-center gap-3 flex-1 max-w-xl">
           <button
@@ -54,7 +77,6 @@ export function Header({
 
         {/* Right Action Bar */}
         <div className="flex items-center justify-between md:justify-end gap-2.5">
-          {/* Botón Bloquear Bóveda si está activa */}
           {isVault && (
             <button
               type="button"
@@ -79,7 +101,6 @@ export function Header({
             </button>
           )}
 
-          {/* Quick Refresh Scrapers Simulation */}
           <button
             type="button"
             onClick={onRefresh}
@@ -106,14 +127,16 @@ export function Header({
           return (
             <button
               key={cat.id}
+              type="button"
               onClick={() => onSelectCategory(cat.id)}
               className={`
                 whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium transition-all shrink-0
-                ${isActive 
-                  ? (isCatVault 
-                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 shadow-sm' 
-                      : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 shadow-sm')
-                  : 'bg-zinc-900/60 text-zinc-400 border border-white/5 hover:text-zinc-200 hover:bg-zinc-800'
+                ${
+                  isActive
+                    ? isCatVault
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 shadow-sm'
+                      : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                    : 'bg-zinc-900/60 text-zinc-400 border border-white/5 hover:text-zinc-200 hover:bg-zinc-800'
                 }
               `}
             >
@@ -125,4 +148,3 @@ export function Header({
     </header>
   );
 }
-

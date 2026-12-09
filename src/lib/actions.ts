@@ -1,7 +1,8 @@
 'use server';
 
 import { generateSavingsSuggestions } from '@/ai/flows/savings-suggestions';
-import { db, adminAuth } from '@/firebase/server';
+import { db } from '@/firebase/server';
+import { verifyFirebaseIdToken } from '@/lib/sentinel/apiAuth';
 import type { Categoria, Transaction } from './definitions';
 
 export async function getSavingsSuggestionsAction(userId: string, idToken?: string) {
@@ -10,15 +11,13 @@ export async function getSavingsSuggestionsAction(userId: string, idToken?: stri
       return { suggestions: ["Identificador de usuario inválido."] };
     }
 
-    if (idToken) {
-      try {
-        const decoded = await adminAuth.verifyIdToken(idToken);
-        if (decoded.uid !== userId) {
-          return { suggestions: ["Acceso no autorizado para este usuario."] };
-        }
-      } catch (authErr) {
-        console.warn('Fallo en verificación de idToken:', authErr);
-      }
+    if (!idToken || typeof idToken !== 'string') {
+      return { suggestions: ["Sesión no autenticada. Inicia sesión nuevamente."] };
+    }
+
+    const decoded = await verifyFirebaseIdToken(idToken).catch(() => null);
+    if (!decoded || decoded.uid !== userId) {
+      return { suggestions: ["Acceso no autorizado para este usuario."] };
     }
 
     const [transactionsSnap, categoriesSnap] = await Promise.all([

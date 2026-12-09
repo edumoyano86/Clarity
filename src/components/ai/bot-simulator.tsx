@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useUser } from '@/firebase';
+import { fetchWithFirebaseAuth } from '@/lib/sentinel/authFetch';
 import { useToast } from '@/hooks/use-toast';
 import {
   MessageSquareCode,
@@ -54,7 +55,7 @@ export function BotSimulator() {
     setIsLoading(true);
 
     try {
-      const res = await fetch('/api/bot/webhook', {
+      const res = await fetchWithFirebaseAuth('/api/bot/webhook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -10,7 +10,8 @@ import { getCryptoPriceHistory } from '@/ai/flows/crypto-price-history';
 import { getCryptoPrices } from '@/ai/flows/crypto-prices';
 import { getStockPrices } from '@/ai/flows/stock-prices';
 import { useToast } from '@/hooks/use-toast';
-import { subDays, startOfDay, getUnixTime, isAfter, differenceInDays, addDays, min, max } from 'date-fns';
+import { useUserPreferences } from '@/context/user-preferences-context';
+import { subDays, startOfDay, getUnixTime, isAfter, differenceInDays, addDays, min } from 'date-fns';
 
 export type PortfolioPeriod = 7 | 30 | 90;
 
@@ -18,6 +19,7 @@ export default function InversionesPage() {
     const firestore = useFirestore();
     const { user, isUserLoading } = useUser();
     const { toast } = useToast();
+    const { dollarRate, dollarType } = useUserPreferences();
 
     // Raw data from Firestore
     const [investments, setInvestments] = useState<Investment[]>([]);
@@ -95,13 +97,13 @@ export default function InversionesPage() {
                 }
 
                 let fetchedPrices: PriceData = {};
-                let usdtToArsRate = 1300; // Tasa de respaldo aproximada
+                let usdtToArsRate = dollarRate > 0 ? dollarRate : 1450;
                 
                 if (idsToFetch.length > 0) {
                     try {
                         const cryptoPrices = await getCryptoPrices({ ids: idsToFetch });
                         fetchedPrices = { ...fetchedPrices, ...cryptoPrices };
-                        if (cryptoPrices['tether']) {
+                        if (dollarType === 'crypto' && cryptoPrices['tether']?.price) {
                             usdtToArsRate = cryptoPrices['tether'].price;
                         }
                     } catch (e) {
@@ -109,17 +111,18 @@ export default function InversionesPage() {
                     }
                 }
 
-                for (const symbol of stockSymbols) {
-                    try {
-                        const stockPrice = await getStockPrices({ symbol });
-                        if (stockPrice[symbol]) {
-                            // Convertir precio de USD (Finnhub) a ARS usando la tasa de USDT
-                            fetchedPrices[symbol] = { price: stockPrice[symbol].price * usdtToArsRate };
+                await Promise.all(
+                    stockSymbols.map(async (symbol) => {
+                        try {
+                            const stockPrice = await getStockPrices({ symbol });
+                            if (stockPrice[symbol]) {
+                                fetchedPrices[symbol] = { price: stockPrice[symbol].price * usdtToArsRate };
+                            }
+                        } catch (e) {
+                            console.warn(`Could not fetch current price for ${symbol}:`, e);
                         }
-                    } catch (e) {
-                        console.warn(`Could not fetch current price for ${symbol}:`, e);
-                    }
-                }
+                    })
+                );
                 
                 setCurrentPrices(fetchedPrices);
 
@@ -134,26 +137,25 @@ export default function InversionesPage() {
                 const startTimestamp = getUnixTime(historyFetchStartDate);
                 const endTimestamp = getUnixTime(endDate);
 
-                const historyResults: { id: string; data: Record<string, number> }[] = [];
                 const allAssets = [...stockSymbols.map(s => ({type: 'stock', id: s})), ...cryptoIds.map(c => ({type: 'crypto', id: c}))];
                 if (stockSymbols.length > 0 && !allAssets.some(a => a.id === 'tether')) {
                     allAssets.push({ type: 'crypto', id: 'tether' });
                 }
 
-                for (const asset of allAssets) {
-                     try {
-                        let history: { history: Record<string, number> };
-                        if (asset.type === 'stock') {
-                            history = await getStockPriceHistory({ symbol: asset.id, from: startTimestamp, to: endTimestamp });
-                        } else {
-                            history = await getCryptoPriceHistory({ id: asset.id, from: startTimestamp, to: endTimestamp });
+                const historyResults = await Promise.all(
+                    allAssets.map(async (asset) => {
+                        try {
+                            const history =
+                                asset.type === 'stock'
+                                    ? await getStockPriceHistory({ symbol: asset.id, from: startTimestamp, to: endTimestamp })
+                                    : await getCryptoPriceHistory({ id: asset.id, from: startTimestamp, to: endTimestamp });
+                            return { id: asset.id, data: history.history || {} };
+                        } catch (e) {
+                            console.warn(`Could not fetch history for ${asset.id}:`, e);
+                            return { id: asset.id, data: {} };
                         }
-                        historyResults.push({ id: asset.id, data: history.history || {} });
-                    } catch (e) {
-                        console.warn(`Could not fetch history for ${asset.id}:`, e);
-                        historyResults.push({ id: asset.id, data: {} });
-                    }
-                }
+                    })
+                );
 
                 const tempPriceHistory: PriceHistory = new Map();
                 historyResults.forEach(res => {
@@ -166,13 +168,16 @@ export default function InversionesPage() {
                     tempPriceHistory.set(res.id, pricesMap);
                 });
                 
-                // Convertir el historial de acciones (USD) a ARS usando el historial de tether
+                // Convertir el historial de acciones (USD) a ARS según tipo de cambio preferido
                 const tetherHistory = tempPriceHistory.get('tether');
                 for (const symbol of stockSymbols) {
                     const stockHistory = tempPriceHistory.get(symbol);
                     if (stockHistory) {
                         for (const [dateStr, usdPrice] of stockHistory.entries()) {
-                            const dailyRate = tetherHistory?.get(dateStr) || usdtToArsRate;
+                            const dailyRate =
+                                dollarType === 'crypto'
+                                    ? tetherHistory?.get(dateStr) || usdtToArsRate
+                                    : usdtToArsRate;
                             stockHistory.set(dateStr, usdPrice * dailyRate);
                         }
                     }
@@ -194,7 +199,7 @@ export default function InversionesPage() {
                 if (totalDaysInHistory >= 0) {
                     for (const [assetId, pricesMap] of tempPriceHistory.entries()) {
                          // Fallback to current price if history is completely empty
-                        const lastResortPrice = currentPrices[assetId]?.price;
+                        const lastResortPrice = fetchedPrices[assetId]?.price;
 
                         // BACKWARD PASS to fill missing data from the future
                         let nextKnownPrice: number | undefined;
@@ -244,7 +249,7 @@ export default function InversionesPage() {
         };
 
         fetchAllInvestmentData();
-    }, [investments, isUserLoading, loadingInvestments, toast]);
+    }, [investments, isUserLoading, loadingInvestments, toast, dollarRate, dollarType]);
 
     // Effect 3: Generate display data (total value, chart) when period or master data changes.
     useEffect(() => {
