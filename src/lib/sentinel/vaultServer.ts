@@ -28,51 +28,53 @@ interface VaultParseContext extends NormalizedVaultQuery {
 }
 
 async function fetchXVideosItems(ctx: VaultParseContext, signal?: AbortSignal): Promise<FeedItem[]> {
-  const durf =
-    ctx.duration === 'short'
-      ? '&durf=3-10min'
-      : ctx.duration === 'medium'
-        ? '&durf=10-20min'
-        : ctx.duration === 'long'
-          ? '&durf=20min_more'
-          : '';
-  const pageIdx = Math.max(0, ctx.page - 1);
-  const pParam = pageIdx > 0 ? `&p=${pageIdx}` : '';
+  const buildXvUrl = (pIdx: number): string => {
+    const durf =
+      ctx.duration === 'short'
+        ? '&durf=3-10min'
+        : ctx.duration === 'medium'
+          ? '&durf=10-20min'
+          : ctx.duration === 'long'
+            ? '&durf=20min_more'
+            : '';
+    const pParam = pIdx > 0 ? `&p=${pIdx}` : '';
 
-  let url: string;
-  if (ctx.query || ctx.duration !== 'all') {
-    if (ctx.isGay) {
-      const xvGayQ = ctx.query
-        ? /\bgay\b/i.test(ctx.query)
-          ? ctx.query
-          : `gay ${ctx.query}`
-        : 'gay';
-      url = `https://www.xvideos.com/?k=${encodeURIComponent(xvGayQ)}&typef=gay${durf}${pParam}`;
-    } else if (ctx.isTrans) {
-      url = `https://www.xvideos.com/?k=${encodeURIComponent(ctx.query || 'trans')}&typef=shemale${durf}${pParam}`;
-    } else if (ctx.isBi) {
-      url = `https://www.xvideos.com/?k=${encodeURIComponent(ctx.query ? `bisexual ${ctx.query}` : 'bisexual')}${durf}${pParam}`;
-    } else {
-      url = `https://www.xvideos.com/?k=${encodeURIComponent(ctx.query || 'hd')}${durf}${pParam}`;
+    if (ctx.query || ctx.duration !== 'all') {
+      if (ctx.isGay) {
+        const xvGayQ = ctx.query
+          ? /\bgay\b/i.test(ctx.query)
+            ? ctx.query
+            : `gay ${ctx.query}`
+          : 'gay';
+        return `https://www.xvideos.com/?k=${encodeURIComponent(xvGayQ)}&typef=gay${durf}${pParam}`;
+      }
+      if (ctx.isTrans) {
+        return `https://www.xvideos.com/?k=${encodeURIComponent(ctx.query || 'trans')}&typef=shemale${durf}${pParam}`;
+      }
+      if (ctx.isBi) {
+        return `https://www.xvideos.com/?k=${encodeURIComponent(ctx.query ? `bisexual ${ctx.query}` : 'bisexual')}${durf}${pParam}`;
+      }
+      return `https://www.xvideos.com/?k=${encodeURIComponent(ctx.query || 'hd')}${durf}${pParam}`;
     }
-  } else if (ctx.isGay) {
-    url =
-      pageIdx > 0
-        ? `https://www.xvideos.com/?k=gay&typef=gay&p=${pageIdx}`
+    if (ctx.isGay) {
+      return pIdx > 0
+        ? `https://www.xvideos.com/?k=gay&typef=gay&p=${pIdx}`
         : 'https://www.xvideos.com/gay';
-  } else if (ctx.isTrans) {
-    url =
-      pageIdx > 0
-        ? `https://www.xvideos.com/?k=trans&typef=shemale&p=${pageIdx}`
+    }
+    if (ctx.isTrans) {
+      return pIdx > 0
+        ? `https://www.xvideos.com/?k=trans&typef=shemale&p=${pIdx}`
         : 'https://www.xvideos.com/trans';
-  } else if (ctx.isBi) {
-    url = `https://www.xvideos.com/?k=bisexual${pParam}`;
-  } else {
-    url = pageIdx > 0 ? `https://www.xvideos.com/new/${pageIdx}` : 'https://www.xvideos.com/';
-  }
+    }
+    if (ctx.isBi) {
+      return `https://www.xvideos.com/?k=bisexual${pParam}`;
+    }
+    return pIdx > 0 ? `https://www.xvideos.com/new/${pIdx}` : 'https://www.xvideos.com/';
+  };
 
-  const res = await safeExternalFetch(url, { timeoutMs: 11000, signal });
-  return parseXVideosHtml(res.body, {
+  const pageIdx = Math.max(0, ctx.page - 1);
+  const res = await safeExternalFetch(buildXvUrl(pageIdx), { timeoutMs: 11000, signal });
+  const parseOpts = {
     query: ctx.query,
     isGay: ctx.isGay,
     isTrans: ctx.isTrans,
@@ -80,7 +82,25 @@ async function fetchXVideosItems(ctx: VaultParseContext, signal?: AbortSignal): 
     isHetero: ctx.isHetero,
     duration: ctx.duration,
     maxItems: ctx.maxItems,
-  });
+  };
+  let items = parseXVideosHtml(res.body, parseOpts);
+
+  if (items.length < 8 && ctx.duration !== 'all' && ctx.maxItems > 20) {
+    const nextRes = await safeExternalFetch(buildXvUrl(pageIdx + 1), {
+      timeoutMs: 9000,
+      signal,
+    }).catch(() => null);
+    if (nextRes?.body) {
+      const seen = new Set(items.map((it) => it.url));
+      const extra = parseXVideosHtml(nextRes.body, {
+        ...parseOpts,
+        maxItems: ctx.maxItems - items.length,
+      }).filter((it) => !seen.has(it.url));
+      items = [...items, ...extra];
+    }
+  }
+
+  return items;
 }
 
 async function fetchXHamsterItems(ctx: VaultParseContext, signal?: AbortSignal): Promise<FeedItem[]> {
@@ -108,7 +128,7 @@ async function fetchXHamsterItems(ctx: VaultParseContext, signal?: AbortSignal):
       : ctx.duration === 'medium'
         ? ['?min-duration=10&max-duration=20']
         : ctx.duration === 'long'
-          ? ['?min-duration=30', '?min-duration=10&max-duration=30']
+          ? ['?min-duration=30', '?min-duration=10']
           : [''];
 
   const htmlPages = await Promise.all(
@@ -119,26 +139,53 @@ async function fetchXHamsterItems(ctx: VaultParseContext, signal?: AbortSignal):
     )
   );
 
-  if (htmlPages.every((h) => !h)) {
-    throw new Error('Sin respuesta HTML de xHamster');
-  }
-
   const items: FeedItem[] = [];
   const seen = new Set<string>();
+  const parseOpts = {
+    query: ctx.query,
+    isGay: ctx.isGay,
+    isTrans: ctx.isTrans,
+    isBi: ctx.isBi,
+    isHetero: ctx.isHetero,
+    duration: ctx.duration,
+    seen,
+  };
+
   for (const html of htmlPages) {
     if (!html || items.length >= ctx.maxItems) continue;
     const chunkItems = parseXHamsterHtml(html, {
-      query: ctx.query,
-      isGay: ctx.isGay,
-      isTrans: ctx.isTrans,
-      isBi: ctx.isBi,
-      isHetero: ctx.isHetero,
-      duration: ctx.duration,
+      ...parseOpts,
       maxItems: ctx.maxItems - items.length,
-      seen,
     });
     items.push(...chunkItems);
   }
+
+  // Fallback without duration query or using global /search/gay+<query> if needed
+  if (items.length === 0 && (ctx.duration !== 'all' || (ctx.isGay && ctx.query))) {
+    const fallbackUrl =
+      ctx.isGay && ctx.query
+        ? `https://xhamster.com/search/${encodeURIComponent(/\bgay\b/i.test(ctx.query) ? ctx.query : `gay ${ctx.query}`)}${pageSegment}`
+        : baseUrl;
+    const fallbackHtml = await safeExternalFetch(fallbackUrl, {
+      timeoutMs: 10000,
+      signal,
+    })
+      .then((r) => r.body)
+      .catch(() => '');
+    if (fallbackHtml) {
+      items.push(
+        ...parseXHamsterHtml(fallbackHtml, {
+          ...parseOpts,
+          maxItems: ctx.maxItems,
+        })
+      );
+    }
+  }
+
+  if (htmlPages.every((h) => !h) && items.length === 0) {
+    throw new Error('Sin respuesta HTML de xHamster');
+  }
+
   return items;
 }
 
@@ -183,23 +230,24 @@ async function fetchRedTubeItems(ctx: VaultParseContext, signal?: AbortSignal): 
   });
 
   if (ctx.isGay) {
-    params.append('tags[]', 'gay');
     if (ctx.query && !/^gay$/i.test(ctx.query)) {
-      params.set('search', ctx.query);
+      params.set('search', /\bgay\b/i.test(ctx.query) ? ctx.query : `gay ${ctx.query}`);
+    } else {
+      params.append('tags[]', 'gay');
     }
   } else if (ctx.isTrans) {
     if (ctx.query) params.set('search', `shemale ${ctx.query}`);
     else params.set('category', 'transgender');
   } else if (ctx.isBi) {
-    params.append('tags[]', 'bisexual');
-    if (ctx.query) params.set('search', ctx.query);
+    if (ctx.query) params.set('search', `bisexual ${ctx.query}`);
+    else params.append('tags[]', 'bisexual');
   } else if (ctx.query) {
     params.set('search', ctx.query);
   } else if (ctx.duration === 'all') {
     params.set('period', 'weekly');
   }
 
-  const span = ctx.duration !== 'all' ? 3 : 1;
+  const span = ctx.duration !== 'all' ? 4 : ctx.maxItems > 20 ? 2 : 1;
   const startPage = (ctx.page - 1) * span + 1;
   const pages = Array.from({ length: span }, (_, idx) => startPage + idx);
 
@@ -228,12 +276,15 @@ async function fetchRedTubeItems(ctx: VaultParseContext, signal?: AbortSignal): 
 }
 
 async function fetchYouJizzItems(ctx: VaultParseContext, signal?: AbortSignal): Promise<FeedItem[]> {
-  const span = ctx.duration !== 'all' ? 2 : 1;
+  const span = ctx.duration !== 'all' ? 4 : ctx.maxItems > 20 ? 2 : 1;
   const startPage = (ctx.page - 1) * span + 1;
   const pages = Array.from({ length: span }, (_, idx) => startPage + idx);
 
-  const buildUrl = (p: number): string => {
+  const buildUrl = (p: number, forceRawQuery = false): string => {
     const cleanQ = ctx.query.trim();
+    if (forceRawQuery && cleanQ) {
+      return `https://www.youjizz.com/search/${slugifyYouJizzQuery(cleanQ) || 'popular'}-${p}.html`;
+    }
     if (ctx.isGay) {
       if (!cleanQ || /^gay$/i.test(cleanQ)) {
         return `https://www.youjizz.com/categories/gay-${p}.html`;
@@ -270,47 +321,63 @@ async function fetchYouJizzItems(ctx: VaultParseContext, signal?: AbortSignal): 
     )
   );
 
-  if (htmlPages.every((h) => !h)) {
+  const items: FeedItem[] = [];
+  const seen = new Set<string>();
+  const collect = (pagesHtml: string[], requireExplicitGaySignal: boolean) => {
+    for (const html of pagesHtml) {
+      if (!html || items.length >= ctx.maxItems) continue;
+      const chunkItems = parseYouJizzHtml(html, {
+        query: ctx.query,
+        isGay: ctx.isGay,
+        isTrans: ctx.isTrans,
+        isBi: ctx.isBi,
+        isHetero: ctx.isHetero,
+        requireExplicitGaySignal,
+        duration: ctx.duration,
+        maxItems: ctx.maxItems - items.length,
+        seen,
+      });
+      items.push(...chunkItems);
+    }
+  };
+
+  // URL already queries `/search/gay-...` or `/categories/gay-...`, while GAY_REJECT_FEMALE_OR_HETERO stays strict
+  collect(htmlPages, false);
+
+  if (items.length === 0 && ctx.isGay && ctx.query.trim()) {
+    const rawFallbackHtml = await Promise.all(
+      [1, 2].map((p) =>
+        safeExternalFetch(buildUrl(p, true), { timeoutMs: 10000, signal })
+          .then((r) => r.body)
+          .catch(() => '')
+      )
+    );
+    collect(rawFallbackHtml, true);
+  }
+
+  if (htmlPages.every((h) => !h) && items.length === 0) {
     throw new Error('Sin respuesta HTML de YouJizz');
   }
 
-  const items: FeedItem[] = [];
-  const seen = new Set<string>();
-  for (const html of htmlPages) {
-    if (!html || items.length >= ctx.maxItems) continue;
-    const chunkItems = parseYouJizzHtml(html, {
-      query: ctx.query,
-      isGay: ctx.isGay,
-      isTrans: ctx.isTrans,
-      isBi: ctx.isBi,
-      isHetero: ctx.isHetero,
-      requireExplicitGaySignal: Boolean(ctx.isGay && ctx.query),
-      duration: ctx.duration,
-      maxItems: ctx.maxItems - items.length,
-      seen,
-    });
-    items.push(...chunkItems);
-  }
   return items;
 }
 
 async function fetchPornhubItems(ctx: VaultParseContext, signal?: AbortSignal): Promise<FeedItem[]> {
   const params = new URLSearchParams({ ordering: 'mostviewed' });
-  const periodMode = ctx.duration !== 'all' ? 'monthly' : 'weekly';
+  const shouldSetWeekly = ctx.duration === 'all' && !ctx.query;
+  let usedNativeGayCat = false;
 
   if (ctx.isGay) {
     const cleanQ = ctx.query.trim().toLowerCase();
     const nativeCat = cleanQ ? PORNHUB_GAY_CATEGORY_MAP[cleanQ] : undefined;
     if (nativeCat) {
       params.set('category', nativeCat);
-      params.set('period', periodMode);
+      usedNativeGayCat = true;
     } else if (cleanQ) {
       params.set('category', 'gay');
-      params.append('tags[]', 'gay');
       params.set('search', ctx.query);
     } else {
       params.set('category', 'gay');
-      params.set('period', periodMode);
     }
   } else if (ctx.isTrans) {
     params.set('category', 'transgender');
@@ -324,12 +391,13 @@ async function fetchPornhubItems(ctx: VaultParseContext, signal?: AbortSignal): 
     }
   } else if (ctx.query) {
     params.set('search', ctx.query);
-    params.set('period', periodMode);
-  } else {
-    params.set('period', periodMode);
   }
 
-  const span = ctx.duration !== 'all' ? 3 : 1;
+  if (shouldSetWeekly) {
+    params.set('period', 'weekly');
+  }
+
+  const span = ctx.duration !== 'all' ? 4 : ctx.maxItems > 20 ? 2 : 1;
   const startPage = (ctx.page - 1) * span + 1;
   const pages = Array.from({ length: span }, (_, idx) => startPage + idx);
 
@@ -346,7 +414,7 @@ async function fetchPornhubItems(ctx: VaultParseContext, signal?: AbortSignal): 
     })
   );
 
-  return parsePornhubApiVideos(rawPages.flat(), {
+  let parsed = parsePornhubApiVideos(rawPages.flat(), {
     query: ctx.query,
     isGay: ctx.isGay,
     isTrans: ctx.isTrans,
@@ -355,6 +423,38 @@ async function fetchPornhubItems(ctx: VaultParseContext, signal?: AbortSignal): 
     duration: ctx.duration,
     maxItems: ctx.maxItems,
   });
+
+  if (parsed.length < 4 && usedNativeGayCat && ctx.query) {
+    const fbPages = await Promise.all(
+      [1, 2].map((p) => {
+        const fbParams = new URLSearchParams({
+          ordering: 'mostviewed',
+          category: 'gay',
+          search: ctx.query,
+          page: String(p),
+        });
+        return safeExternalFetch(`https://www.pornhub.com/webmasters/search?${fbParams.toString()}`, {
+          timeoutMs: 10000,
+          signal,
+        })
+          .then((r) => (JSON.parse(r.body)?.videos || []) as PornhubRawVideo[])
+          .catch(() => [] as PornhubRawVideo[]);
+      })
+    );
+    const seen = new Set(parsed.map((it) => it.id));
+    const extra = parsePornhubApiVideos(fbPages.flat(), {
+      query: ctx.query,
+      isGay: ctx.isGay,
+      isTrans: ctx.isTrans,
+      isBi: ctx.isBi,
+      isHetero: ctx.isHetero,
+      duration: ctx.duration,
+      maxItems: ctx.maxItems - parsed.length,
+    }).filter((it) => !seen.has(it.id));
+    parsed = [...parsed, ...extra];
+  }
+
+  return parsed;
 }
 
 export interface VaultCatalogQuery {

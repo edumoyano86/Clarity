@@ -974,10 +974,11 @@ export function Hub({
       if (isVault) {
         if (vaultDuration !== 'all') {
           const sec = item.duration_sec || parseDurationToSeconds(item.badge);
-          if (!sec) return false;
-          if (vaultDuration === 'short' && sec >= 600) return false;
-          if (vaultDuration === 'medium' && (sec < 600 || sec > 1200)) return false;
-          if (vaultDuration === 'long' && sec <= 1200) return false;
+          if (sec > 0) {
+            if (vaultDuration === 'short' && sec >= 600) return false;
+            if (vaultDuration === 'medium' && (sec < 600 || sec > 1200)) return false;
+            if (vaultDuration === 'long' && sec <= 1200) return false;
+          }
         }
         if (vaultProvider !== 'all') {
           const src = (item.source_name || '').toLowerCase();
@@ -1021,7 +1022,8 @@ export function Hub({
         blacklistedChecked,
         tasteProfile,
         activeCategory,
-        vaultPreferences.blockedTerms || []
+        vaultPreferences.blockedTerms || [],
+        { ignoreMutedSources: isVault && vaultProvider !== 'all' }
       );
     }
     return blacklistedChecked;
@@ -1291,12 +1293,21 @@ export function Hub({
         <>
           <VaultControlsBar
             vaultProvider={vaultProvider}
-            onProviderChange={setVaultProvider}
+            onProviderChange={(p) => {
+              setVaultPlaylistFilter('live');
+              setVaultProvider(p);
+            }}
             enabledProviders={vaultPreferences.enabledProviders}
             vaultOrientation={vaultPreferences.orientation || 'Todo'}
-            onOrientationChange={handleVaultOrientationChange}
+            onOrientationChange={(o) => {
+              setVaultPlaylistFilter('live');
+              handleVaultOrientationChange(o);
+            }}
             vaultDuration={vaultDuration}
-            onDurationChange={setVaultDuration}
+            onDurationChange={(d) => {
+              setVaultPlaylistFilter('live');
+              setVaultDuration(d);
+            }}
             vaultActiveTopic={vaultActiveTopic}
             onSelectTopic={(topic) => {
               setVaultPlaylistFilter('live');
@@ -1609,6 +1620,49 @@ export function Hub({
                   <Sparkles className="w-3.5 h-3.5" />
                   Ver todos los postres
                 </button>
+              ) : isVault ? (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {vaultDuration !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setVaultDuration('all')}
+                      className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/30 transition-all"
+                    >
+                      Probar duración: Cualquiera
+                    </button>
+                  )}
+                  {vaultProvider !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setVaultProvider('all')}
+                      className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-500/15 text-rose-200 border border-rose-500/35 hover:bg-rose-500/25 transition-all"
+                    >
+                      Buscar en todas las páginas
+                    </button>
+                  )}
+                  {vaultAppliedSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVaultCustomSearch('');
+                        setVaultAppliedSearch('');
+                        setSearchQuery('');
+                        setVaultActiveTopic('Todos');
+                      }}
+                      className="px-4 py-2 text-xs font-semibold rounded-xl bg-zinc-800 text-zinc-200 border border-white/10 hover:bg-zinc-700 transition-all"
+                    >
+                      Limpiar búsqueda
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void loadChannel({ forceRefresh: true })}
+                    className="px-4 py-2 text-xs font-semibold rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/25 transition-all flex items-center gap-2"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Reintentar conexión
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"

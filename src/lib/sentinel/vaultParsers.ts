@@ -333,13 +333,23 @@ export function extractXHamsterInitialsVideos(html: string): XHamsterRawVideo[] 
     const parsed = JSON.parse(rawJson);
     const list =
       parsed?.searchResult?.videoThumbProps ||
+      parsed?.searchResult?.videoListProps?.videoThumbProps ||
       parsed?.layoutPage?.videoListProps?.videoThumbProps ||
       parsed?.layoutPage?.trendingVideoListProps?.videoThumbProps ||
+      parsed?.pagesCategoryComponent?.trendingVideoListProps?.videoThumbProps ||
+      parsed?.videoListComponent?.videoThumbProps ||
       [];
     return Array.isArray(list) ? list : [];
   } catch {
     return [];
   }
+}
+
+function normalizeXHamsterUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) return `https://xhamster.com${trimmed}`;
+  return trimmed;
 }
 
 /** Pure parser for xHamster hydrated JSON + HTML fallback. */
@@ -371,13 +381,14 @@ export function parseXHamsterHtml(
   const jsonVideos = extractXHamsterInitialsVideos(html);
   for (const v of jsonVideos) {
     if (items.length >= maxItems) break;
-    if (!v || v.videoType !== 'video' || !v.pageURL || !v.title) continue;
-    if (v.pageURL.includes('/creators/') || seen.has(v.pageURL)) continue;
-    if (isPaidOrPromoContent(`${v.pageURL} ${v.title}`)) continue;
+    const resolvedPageUrl = normalizeXHamsterUrl(v?.pageURL || '');
+    if (!v || v.videoType !== 'video' || !resolvedPageUrl || !v.title) continue;
+    if (resolvedPageUrl.includes('/creators/') || seen.has(resolvedPageUrl)) continue;
+    if (isPaidOrPromoContent(`${resolvedPageUrl} ${v.title}`)) continue;
 
     const cleanTitle = decodeHtmlEntities(decodeHtmlEntities(v.title));
     if (
-      !isCleanOrientationMatch(`${cleanTitle} ${v.pageURL}`, {
+      !isCleanOrientationMatch(`${cleanTitle} ${resolvedPageUrl}`, {
         isGay,
         isTrans,
         isBi,
@@ -387,19 +398,19 @@ export function parseXHamsterHtml(
       continue;
     }
 
-    const videoId = v.pageURL.match(/-([a-zA-Z0-9]+)(?:[/?#]|$)/)?.[1];
+    const videoId = resolvedPageUrl.match(/-([a-zA-Z0-9]+)(?:[/?#]|$)/)?.[1];
     if (!videoId) continue;
 
     const durationSec = Number(v.duration) || 0;
     if (!matchesVaultDuration(durationSec, duration)) continue;
 
-    seen.add(v.pageURL);
+    seen.add(resolvedPageUrl);
     items.push({
       id: `xh-${videoId}`,
       title: cleanTitle,
       description: 'Video gratuito en xHamster.',
-      url: v.pageURL,
-      url_origen: v.pageURL,
+      url: resolvedPageUrl,
+      url_origen: resolvedPageUrl,
       embed_url: `https://xhamster.com/embed/${videoId}`,
       image_url: v.thumbURL || v.imageURL || FALLBACK_IMAGES['Bóveda Oscura'],
       category: 'Bóveda Oscura',
@@ -413,7 +424,7 @@ export function parseXHamsterHtml(
     });
   }
 
-  if (jsonVideos.length === 0) {
+  if (items.length === 0) {
     const chunks = html.split('thumb-list__item').slice(1);
     for (const rawChunk of chunks) {
       if (items.length >= maxItems) break;
@@ -421,9 +432,11 @@ export function parseXHamsterHtml(
       if (!chunk.includes('video-thumb--type-video')) continue;
       if (chunk.includes('video-thumb--type-cam') || isPaidOrPromoContent(chunk)) continue;
 
-      const hrefMatch = chunk.match(/href="(https?:\/\/[^"]*xhamster\.com\/videos\/[^"]+)"/);
+      const hrefMatch = chunk.match(
+        /href="((?:https?:\/\/[^"]*xhamster\.com)?\/videos\/[^"]+)"/
+      );
       if (!hrefMatch) continue;
-      const videoUrl = hrefMatch[1];
+      const videoUrl = normalizeXHamsterUrl(hrefMatch[1]);
       if (videoUrl.includes('/creators/') || seen.has(videoUrl)) continue;
 
       const videoId = videoUrl.match(/-([a-zA-Z0-9]+)(?:[/?#]|$)/)?.[1];
@@ -530,6 +543,7 @@ export function parseRedTubeApiVideos(
 
     const title = decodeHtmlEntities(decodeHtmlEntities(v.title || ''));
     const tagNames = (v.tags || []).map((t) => t?.tag_name || '').filter(Boolean);
+    const hasExplicitGayTag = tagNames.some((t) => /\bgay\b/i.test(t));
     const orientationText = `${title} ${tagNames.join(' ')}`;
 
     if (!title || isPaidOrPromoContent(orientationText)) continue;
@@ -539,7 +553,7 @@ export function parseRedTubeApiVideos(
         isTrans,
         isBi,
         isHetero,
-        requireExplicitGaySignal: isGay && !isBi && !isTrans,
+        requireExplicitGaySignal: isGay && !isBi && !isTrans && !hasExplicitGayTag,
       })
     ) {
       continue;

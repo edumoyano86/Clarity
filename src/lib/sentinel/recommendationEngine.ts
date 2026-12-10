@@ -310,7 +310,8 @@ export function scoreFeedItemsByTaste(
   items: FeedItem[],
   profile: UserTasteProfile,
   activeCategory = 'Todo',
-  blockedTerms: string[] = []
+  blockedTerms: string[] = [],
+  options: { ignoreMutedSources?: boolean } = {}
 ): FeedItem[] {
   const cleanBlocked = blockedTerms
     .map((t) => normalizeText(t))
@@ -335,7 +336,11 @@ export function scoreFeedItemsByTaste(
     const bucketKey = isGlobalTab ? normalizeTasteCategory(item.category) : fallbackBucketKey;
     const bucket = profile.buckets[bucketKey];
     const srcLower = normalizeText(item.source_name || '');
-    if (srcLower && bucket.mutedSources.some((m) => srcLower === m || srcLower.includes(m))) {
+    if (
+      !options.ignoreMutedSources &&
+      srcLower &&
+      bucket.mutedSources.some((m) => srcLower === m || srcLower.includes(m))
+    ) {
       return false;
     }
     if (bucket.mutedTopics.length > 0) {

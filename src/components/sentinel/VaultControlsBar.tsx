@@ -8,6 +8,7 @@ import {
   SlidersHorizontal,
   Search,
   Activity,
+  X,
 } from 'lucide-react';
 import type {
   VaultApiMeta,
@@ -251,19 +252,33 @@ export function VaultControlsBar({
         onSubmit={(e) => {
           e.preventDefault();
           const term = vaultCustomSearch.trim();
-          if (term) onSearchSubmit(term);
+          if (term) {
+            onSearchSubmit(term);
+          } else {
+            onClearSearch();
+          }
         }}
-        className="flex items-center gap-2 pt-1"
+        className="flex flex-wrap items-center gap-2 pt-1"
       >
-        <div className="relative flex-1">
+        <div className="relative flex-1 min-w-[220px]">
           <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={vaultCustomSearch}
             onChange={(e) => onCustomSearchChange(e.target.value)}
             placeholder="Buscar categoría o palabras clave en XVideos, xHamster, RedTube, YouJizz y Pornhub..."
-            className="w-full bg-zinc-950/80 border border-rose-500/25 rounded-xl pl-10 pr-4 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-rose-400"
+            className="w-full bg-zinc-950/80 border border-rose-500/25 rounded-xl pl-10 pr-9 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-rose-400"
           />
+          {vaultCustomSearch && (
+            <button
+              type="button"
+              onClick={onClearSearch}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 p-0.5"
+              title="Borrar búsqueda"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
         <button
           type="submit"
@@ -275,10 +290,10 @@ export function VaultControlsBar({
           <button
             type="button"
             onClick={onClearSearch}
-            className="px-3 py-2 rounded-xl bg-zinc-800 text-zinc-400 hover:text-white text-xs border border-white/10 transition-colors"
+            className="px-3 py-2 rounded-xl bg-zinc-800 text-zinc-300 hover:text-white text-xs border border-white/10 transition-colors"
             title="Limpiar búsqueda"
           >
-            Limpiar
+            Limpiar &ldquo;{vaultAppliedSearch}&rdquo;
           </button>
         )}
       </form>

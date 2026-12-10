@@ -16,6 +16,7 @@ let aiGovernance;
 let securityCore;
 let backupSovereignty;
 let vaultParsers;
+let recommendationEngine;
 
 function transpileToTemp(source, fileName, outPath) {
   const rewritten = source
@@ -63,6 +64,7 @@ before(() => {
     [path.join('sentinel', 'textUtils.ts'), 'sentinel-textUtils.js'],
     [path.join('sentinel', 'securityCore.ts'), 'sentinel-securityCore.js'],
     [path.join('sentinel', 'vaultParsers.ts'), 'sentinel-vaultParsers.js'],
+    [path.join('sentinel', 'recommendationEngine.ts'), 'sentinel-recommendationEngine.js'],
   ];
 
   for (const [srcRel, outName] of files) {
@@ -75,6 +77,7 @@ before(() => {
   securityCore = require(path.join(tempDir, 'sentinel-securityCore.js'));
   backupSovereignty = require(path.join(tempDir, 'backup-sovereignty.js'));
   vaultParsers = require(path.join(tempDir, 'sentinel-vaultParsers.js'));
+  recommendationEngine = require(path.join(tempDir, 'sentinel-recommendationEngine.js'));
 });
 
 after(() => {
@@ -296,5 +299,80 @@ describe('Sentinel & Soberanía Ola 5 — RSS anti-SSRF (4.4), Backup Unificado 
     const filtered = vaultParsers.filterVaultItemsByBlacklist(items, ['spam', 'xhamster']);
     assert.equal(filtered.length, 1);
     assert.equal(filtered[0].id, '1');
+  });
+
+  it('parsea xHamster con pageURL relativo/claves alternativas y RedTube Gay sin fugas heterosexuales', () => {
+    const xhHtml = `<script>window.initials={"pagesCategoryComponent":{"trendingVideoListProps":{"videoThumbProps":[{"videoType":"video","pageURL":"/videos/latino-duo-12345","title":"Latino Gay Duo","duration":1500,"thumbURL":"https://cdn.example/xh.jpg"}]}}};</script>`;
+    const xhParsed = vaultParsers.parseXHamsterHtml(xhHtml, {
+      isGay: true,
+      duration: 'long',
+    });
+    assert.equal(xhParsed.length, 1);
+    assert.equal(xhParsed[0].url, 'https://xhamster.com/videos/latino-duo-12345');
+    assert.equal(xhParsed[0].embed_url, 'https://xhamster.com/embed/12345');
+
+    const rtWrappers = [
+      {
+        video: {
+          video_id: '9001',
+          url: 'https://www.redtube.com/9001',
+          title: 'Latino Muscle Session',
+          duration: '24:10',
+          tags: [{ tag_name: 'Gay' }, { tag_name: 'Latino' }],
+        },
+      },
+      {
+        video: {
+          video_id: '9002',
+          url: 'https://www.redtube.com/9002',
+          title: 'Married wife and husband night',
+          duration: '25:00',
+          tags: [{ tag_name: 'Gay' }],
+        },
+      },
+    ];
+    const rtParsed = vaultParsers.parseRedTubeApiVideos(rtWrappers, {
+      isGay: true,
+      duration: 'long',
+    });
+    assert.equal(rtParsed.length, 1);
+    assert.equal(rtParsed[0].id, 'rt-9001');
+  });
+
+  it('permite ver proveedor elegido explícitamente aunque estuviera en mutedSources', () => {
+    const profile = recommendationEngine.buildUserTasteProfile(
+      [],
+      [],
+      {
+        feedback: [],
+        mutedSources: ['xHamster'],
+        mutedTopics: [],
+      },
+      []
+    );
+    const items = [
+      {
+        id: 'xh-1',
+        title: 'Clip xHamster',
+        url: 'https://xhamster.com/videos/clip-1',
+        image_url: '',
+        category: 'Bóveda Oscura',
+        source_name: 'xHamster',
+        tags: ['xHamster'],
+        created_at: '2026-12-01',
+      },
+    ];
+    assert.equal(
+      recommendationEngine.scoreFeedItemsByTaste(items, profile, 'Bóveda Oscura', [], {
+        ignoreMutedSources: false,
+      }).length,
+      0
+    );
+    assert.equal(
+      recommendationEngine.scoreFeedItemsByTaste(items, profile, 'Bóveda Oscura', [], {
+        ignoreMutedSources: true,
+      }).length,
+      1
+    );
   });
 });

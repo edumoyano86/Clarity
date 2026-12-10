@@ -39,7 +39,7 @@ const DEFAULT_FETCH_HEADERS: Record<string, string> = {
 };
 
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MB guard
-const MAX_REDIRECTS = 3;
+const MAX_REDIRECTS = 5;
 
 /** Verifies DNS resolution of a hostname does not point to any private/reserved IP. */
 export async function assertPublicDnsResolution(hostname: string): Promise<void> {
